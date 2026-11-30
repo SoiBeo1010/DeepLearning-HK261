@@ -1,0 +1,73 @@
+# FER2013 — SymDDAMFN + EAC
+
+[Notebook chạy độc lập trên Kaggle](fer2013-sym-ddamfn-eac-kaggle.ipynb) triển khai kiến trúc **`SymDDAMFN + EAC`** — kết hợp nền tảng gọn nhẹ của **DDAMFN** (*Mixed-Kernel Backbone + Dual-Direction Coordinate Attention*) với **2 cải tiến trực quan, ít tham số** đánh trực tiếp vào các nút thắt của FER2013:
+
+1. **Bilateral Symmetry Decomposition (`BSD`):** Lật ngang bản đồ đặc trưng ở tầng giữa và tầng sâu rồi tách tường minh thành phần **Đối xứng** $F_{\text{sym}} = \frac{1}{2}(F + \operatorname{Flip}_W(F))$ (bù đắp khi che khuất/nghiêng mặt) và biên độ **Bất đối xứng** $F_{\text{asym}} = \frac{1}{2}\sqrt{(F - \operatorname{Flip}_W(F))^2 + \epsilon}$ (bắt biểu cảm lệch như nhếch mép/nhăn mũi ở `disgust`), hợp nhất residual khởi tạo $\gamma_{\text{sym}} = \gamma_{\text{asym}} = 0$.
+2. **Erasing Attention Consistency (`EAC` — ECCV 2022):** Khi huấn luyện, đưa đồng thời **ảnh gốc bị xóa ngẫu nhiên** và **ảnh lật ngang bị xóa ngẫu nhiên độc lập** qua mạng rồi ép **Class Activation Map (CAM)** của 7 lớp khớp nhau sau khi lật ngược lại — chặn học thuộc lòng ~15–25% nhãn nhiễu FER2013 mà **0 tham số thêm, 0 độ trễ thêm lúc inference**.
+3. **Đồng bộ chuẩn đánh giá sạch của dự án:** Lọc trùng pixel `MD5` (loại mẫu trùng và mâu thuẫn nhãn), chia `StratifiedGroupKFold` theo `dHash` 64-bit (khớp `SPLIT_FINGERPRINT` với nhánh `resnet18` và `convnext-mra`), kèm **EMA**, **HFlip TTA**, **Temperature Scaling**, **Post-hoc Logit Adjustment Pareto sweep** và tự động xuất hình minh họa **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`** cho slide/báo cáo.
+
+---
+
+## 1. Sơ đồ kiến trúc tổng thể
+
+```mermaid
+flowchart TD
+    A["Ảnh xám FER2013 48×48<br/>Augment trên 48×48 → Resize 160×160 (EffB0) hoặc 112×112 (MFN)"]
+    B["Backbone giai đoạn sớm<br/>EffB0 features[:6] (112 ch) hoặc MFN conv1..conv_4 (128 ch)"]
+    C["BSD-Mid (tùy chọn use_bsd)<br/>F_sym = (F + Flip)/2 · F_asym = |F − Flip|/2 (Zero-Init Residual)"]
+    D["Backbone giai đoạn sâu<br/>EffB0 stage 6–7 stride=1 (320 ch, 10×10) hoặc MFN conv_45..6 (512 ch, 7×7)"]
+    E["BSD-Deep (tùy chọn use_bsd)<br/>Zero-Init Residual Symmetry + Asymmetry Fusion"]
+    F["Dual-Direction Attention Network (DDAN)<br/>M = 2 đầu CoordAttHead + Attention Diversity Loss"]
+    G1["GAP → Multi-Sample Dropout (5×0.3 lúc train) → Linear(C, 7)"]
+    G2["Exact CAM = Conv1×1(F_att, W_cls) → (B × 7 × H × W)"]
+    H["EAC Loss lúc train: MSE(CAM(Erase(X)), Flip(CAM(Erase(Flip(X)))))"]
+
+    A --> B --> C --> D --> E --> F
+    F --> G1
+    F --> G2 --> H
+```
+
+---
+
+## 2. Hai họ Preset & Bảng Ablation 4 dòng
+
+Notebook hỗ trợ **2 họ backbone gọn**, mỗi họ có đủ **4 preset đối chứng** để dựng trực tiếp bảng Ablation trong báo cáo:
+
+| Preset | Backbone | Ảnh | Pretrained | `BSD` | `EAC` | Số tham số | Lưới `CAM` |
+|---|---|---:|---|---|---|---:|---|
+| `effb0_ddamfn_base` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Tắt | Tắt | `3.629.769` | `10×10` |
+| `effb0_ddamfn_bsd` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Bật | Tắt | `3.696.377` | `10×10` |
+| `effb0_ddamfn_eac` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Tắt | Bật | `3.629.769` | `10×10` |
+| **`effb0_sym_ddamfn_eac` (mặc định)** | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | **Bật** | **Bật** | **`3.696.377`** | `10×10` |
+| `mfn_ddamfn_base` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Tắt | Tắt | `1.574.085` | `7×7` |
+| `mfn_ddamfn_bsd` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Bật | Tắt | `1.725.765` | `7×7` |
+| `mfn_ddamfn_eac` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Tắt | Bật | `1.574.085` | `7×7` |
+| **`mfn_sym_ddamfn_eac`** | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | **Bật** | **Bật** | **`1.725.765`** | `7×7` |
+
+- `effb0_sym_ddamfn_eac` (`~3,70M` tham số) **nhỏ hơn ResNet-18 (`11,22M`) hơn 3×**, **nhỏ hơn CCT_ResNet (`23,82M`) 6,4×**, **nhỏ hơn ConvNeXt-Tiny (`~28M`) 7,6×**, và tải trọng số ImageNet tự động 1-click trên Kaggle.
+- `mfn_sym_ddamfn_eac` (`~1,73M` tham số) là kiến trúc **MixedFeatureNet (`MDConv 3×3/5×5/7×7/9×9`)** chuẩn DDAMFN, chạy siêu nhẹ ở `112×112` (hỗ trợ chạy thuần from-scratch 90 epoch hoặc nạp thêm trọng số Face-Pretrained `MFN_msceleb.pth` qua `CFG['backbone_weights_path']`).
+
+---
+
+## 3. Cách chạy trên Kaggle
+
+1. Import [fer2013-sym-ddamfn-eac-kaggle.ipynb](fer2013-sym-ddamfn-eac-kaggle.ipynb) vào Kaggle, gắn dataset `msambare/fer2013`.
+2. Bật **GPU (T4 / P100)** và **Internet** (để `torchvision` tải pretrained `EfficientNet-B0` cho họ `effb0`; họ `mfn` from-scratch có thể chạy hoàn toàn offline).
+3. Ở cell 3, chọn `EXPERIMENT` mong muốn (mặc định `effb0_sym_ddamfn_eac`), giữ `RUN_FINAL_TEST = False` khi chạy đối chứng trên Validation.
+4. Bấm **Run All**. Trong quá trình huấn luyện, notebook tự động hiện thanh tiến trình `tqdm` live theo từng batch (`loss`, `eac`, `acc`) và in tóm tắt sau mỗi epoch (`Val Acc`, `Macro F1`, `NLL`, `ECE`, `LR`, thời gian, `★ Saved best`). Kết quả được lưu tại `/kaggle/working/fer2013_<preset>_<timestamp>/`:
+   - `best_checkpoint.pth`, `history.csv`, `training.json`, `split_manifest.csv`
+   - `val_single_*`, `val_tta_*`, `val_posthoc_logit_adj.csv`, `latency_benchmark.json`
+   - **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`**: hình minh họa trực quan sẵn sàng đưa vào báo cáo/slide.
+5. Sau khi chốt cấu hình thắng và `POSTHOC_TAU` tối ưu từ `val_posthoc_logit_adj.csv`, đổi `RUN_FINAL_TEST = True` đúng 1 lần để đánh giá trên `test/`.
+
+---
+
+## 4. Kiểm tra cục bộ (CPU, dữ liệu tổng hợp)
+
+```powershell
+.\.venv\Scripts\python.exe notebooks/sym-ddamfn-eac/verify_notebook.py
+```
+
+Script tự động kiểm tra định dạng notebook sạch (không lưu output), tất cả 8 preset, đẳng thức Exact CAM (`mean(CAM) + bias == logits`), tính chất Zero-Init và đồng biến lật ngang của `BSD`, phân nhóm LLRD, gradient 2 nhánh `EAC`, bộ lọc trùng MD5/dHash, cache đĩa 1 kênh, chạy huấn luyện đầu–cuối cho cả `mfn_sym_ddamfn_eac` và `effb0_sym_ddamfn_eac`, xuất ảnh trực quan `BSD / DDAN / EAC`, nạp lại checkpoint EMA và bảo đảm không sửa đổi bất kỳ notebook nào khác trong repo.
+
+> **Lưu ý:** Chưa có kết quả accuracy thực nghiệm trên tập FER2013 thật cho các preset trong notebook này; cần chạy trên Kaggle GPU và đối chứng trên cùng `SPLIT_FINGERPRINT` trước khi báo cáo kết quả cuối cùng.
