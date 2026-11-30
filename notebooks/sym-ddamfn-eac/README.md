@@ -62,12 +62,20 @@ Notebook hỗ trợ **2 họ backbone gọn**, mỗi họ có đủ **4 preset �
 
 ---
 
-## 4. Kiểm tra cục bộ (CPU, dữ liệu tổng hợp)
+## 4. Kết quả thực nghiệm trên FER2013
+
+Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.696` train / `2.738` val sạch lọc trùng `MD5`/`dHash`, `seed = 42`):
+
+| Phiên bản | Preset & Cấu hình | Tham số | Val Acc (Single) | Val Macro F1 (Single) | Val Acc / F1 (2-view TTA) | Val NLL / ECE | Tốc độ (T4) | Notebook kết quả |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| **Run v1** | `effb0_sym_ddamfn_eac` (`160×160`, `BSD` + `DDAN` + `EAC 0.15`, Ep 15) | `3.696.377` | **`70,64%`** | **`66,45%`** *(6 lớp lớn: `68,64%`)* | `70,31%` / `65,69%` *(+LA `τ=0.3`: `70,45%` / `66,07%`)* | `0,899 / 0,069` *(T-scaled: `0,893 / 0,058`)* | `0,87 ms/ảnh` (b64) | [effb0-160-v1](results/fer2013-sym-ddamfn-eac-effb0-160-v1-2026-11-30.ipynb) |
+
+---
+
+## 5. Kiểm tra cục bộ (CPU, dữ liệu tổng hợp)
 
 ```powershell
 .\.venv\Scripts\python.exe notebooks/sym-ddamfn-eac/verify_notebook.py
 ```
 
 Script tự động kiểm tra định dạng notebook sạch (không lưu output), tất cả 8 preset, đẳng thức Exact CAM (`mean(CAM) + bias == logits`), tính chất Zero-Init và đồng biến lật ngang của `BSD`, phân nhóm LLRD, gradient 2 nhánh `EAC`, bộ lọc trùng MD5/dHash, cache đĩa 1 kênh, chạy huấn luyện đầu–cuối cho cả `mfn_sym_ddamfn_eac` và `effb0_sym_ddamfn_eac`, xuất ảnh trực quan `BSD / DDAN / EAC`, nạp lại checkpoint EMA và bảo đảm không sửa đổi bất kỳ notebook nào khác trong repo.
-
-> **Lưu ý:** Chưa có kết quả accuracy thực nghiệm trên tập FER2013 thật cho các preset trong notebook này; cần chạy trên Kaggle GPU và đối chứng trên cùng `SPLIT_FINGERPRINT` trước khi báo cáo kết quả cuối cùng.
