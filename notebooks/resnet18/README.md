@@ -1,56 +1,139 @@
-# ResNet-18 global với GeM pooling cho FER2013
+# ResNet-18 tối ưu cho nhận diện cảm xúc khuôn mặt (FER2013)
 
-Mô hình nhận một ảnh khuôn mặt và dự đoán một trong bảy biểu cảm. Cấu hình hiện tại là **`resnet18_224_global_gem`**, dùng ResNet-18 pretrained trên ImageNet rồi fine-tune toàn bộ bằng nhãn FER2013. Lượt chạy đặt `use_bands=False` và `pooling='gem'`. Tên thư mục và lớp `FaceBandResNet18` xuất phát từ thí nghiệm hai dải ngang trước đây. [Notebook huấn luyện](fer2013-resnet18-horizontal-bands-kaggle.ipynb)
+Mô hình nhận một ảnh khuôn mặt và dự đoán một trong bảy biểu cảm: `angry`, `disgust`, `fear`, `happy`, `neutral`, `sad`, `surprise`.
 
-## Luồng xử lý một ảnh
+Cấu hình hiện tại (**v4 — Hướng A**) là **`resnet18_224_gated_avg_gem_s1d1_resca_msd5`** (chạy đa seed `TRAIN_SEEDS = (42, 43, 44)` kèm tự động **Ensemble 3 seeds**), kế thừa nền tảng sạch và có calibration tốt nhất từ **Run v2** (`ECE = 0,0286`, `TTA Acc = 70,56%`) với bốn thành phần kiến trúc cốt lõi:
+1. **Stage 4 độ phân giải `14 × 14` không dilation (`stride=1, dilation=1`)**: giữ bản đồ đặc trưng mịn `512 × 14 × 14` (`196` vị trí) đồng thời bỏ `dilation=2` để tránh *gridding artifact* trên các nếp nhăn mảnh (như sống mũi ở `disgust`).
+2. **Residual Zero-Init Coordinate Attention (`ca3`, `ca4`)**: chú ý không gian mềm theo hai trục ngang – dọc cho vùng mắt, lông mày và miệng, khởi tạo $\gamma = 0$.
+3. **Gated Dual-LN Pooling (`gated_avg_gem`)**: kết hợp `AvgPool` ($p=1$) và `GeM` ($p_0 = 3{,}0$) qua hai `LayerNorm(512)` riêng rồi pha trộn theo từng kênh, giữ gọn vector `512` chiều.
+4. **Multi-Sample Dropout (`5 × 0.3`) + `Linear(512, 7)` + 3-Seed Ensemble**: chống overfit muộn, giữ calibration sạch (`shuffle=True` không replacement) và triệt tiêu nhiễu phương sai trên lớp hiếm bằng trung bình 3 seeds.
 
-Ảnh xám FER2013 gốc có kích thước 48 × 48. Pipeline resize lên 224 × 224, lặp ảnh xám thành ba kênh rồi chuẩn hóa theo mean và std của ImageNet. Bảng dưới dùng thứ tự `kênh × cao × rộng` và lược bỏ chiều batch.
+Tên lớp `FaceBandResNet18` được giữ lại để tương thích ngược với các checkpoint cũ (mặc định đặt `use_bands=False`). Xem [Notebook huấn luyện Kaggle](fer2013-resnet18-kaggle.ipynb).
 
-| Thành phần | Phép tính | Đầu ra |
-|---|---|---|
-| Đầu vào | Ảnh đã chuẩn hóa | 3 × 224 × 224 |
-| Stem | Conv 7×7, stride 2 → BatchNorm → ReLU | 64 × 112 × 112 |
-| Max pooling | MaxPool 3×3, stride 2 | 64 × 56 × 56 |
-| Stage 1 · `layer1` | 2 BasicBlock | 64 × 56 × 56 |
-| Stage 2 · `layer2` | 2 BasicBlock, giảm kích thước ở block đầu | 128 × 28 × 28 |
-| Stage 3 · `layer3` | 2 BasicBlock, giảm kích thước ở block đầu | 256 × 14 × 14 |
-| Stage 4 · `layer4` | 2 BasicBlock, giảm kích thước ở block đầu | 512 × 7 × 7 |
-| GeM pooling | Gộp 49 vị trí trong từng kênh | 512 |
-| Head phân loại | LayerNorm(512) → Dropout(0,2) → Linear(512, 7) | 7 logits |
+---
 
-Mỗi BasicBlock có hai convolution 3×3. Đường tắt đưa đầu vào đến phép cộng ngay trước ReLU cuối block. Khi block đổi kích thước hoặc số kênh, đường tắt dùng convolution 1×1 và BatchNorm để hai nhánh khớp nhau.
+## 1. Sơ đồ kiến trúc tổng thể
 
-Thứ tự bảy logits là `angry`, `disgust`, `fear`, `happy`, `neutral`, `sad`, `surprise`. Khi dự đoán, `argmax` chọn nhãn có logit lớn nhất.
+```mermaid
+flowchart TD
+    A["Ảnh xám FER2013 48×48<br/>Resize 224×224 · Grayscale 3 kênh · ImageNet Norm<br/>(3 × 224 × 224)"]
+    B["Stem: Conv 7×7 s2 → BN → ReLU → MaxPool 3×3 s2<br/>(64 × 56 × 56)"]
+    C["Stage 1 (layer1) → Stage 2 (layer2) → Stage 3 (layer3)<br/>(256 × 14 × 14)"]
+    D["Residual Coordinate Attention (ca3, gamma=0)<br/>(256 × 14 × 14)"]
+    E["High-Res Stage 4 (layer4: stride=1, dilation=1)<br/>(512 × 14 × 14)"]
+    F["Residual Coordinate Attention (ca4, gamma=0)<br/>(512 × 14 × 14)"]
+    G1["AvgPool (FP32) → LayerNorm(512)"]
+    G2["GeM Pool (FP32, p₀=3.0) → LayerNorm(512)"]
+    H["Per-channel Gate: (1 − g) ⊙ Avg + g ⊙ GeM<br/>(512)"]
+    I["Multi-Sample Dropout (5 × p=0.3 lúc train; Identity lúc eval)"]
+    J["Linear(512, 7) → 7 logits<br/>(Ensemble 3 seeds + 2-view Flip TTA khi đánh giá)"]
 
-## GeM học gì ở Stage 4?
+    A --> B --> C --> D --> E --> F
+    F --> G1 --> H
+    F --> G2 --> H
+    H --> I --> J
+```
 
-Sau ReLU của Stage 4, mỗi kênh có một bản đồ gồm 49 giá trị không âm. Với kênh $c$, generalized mean pooling tính
+---
+
+## 2. Luồng xử lý và bảng số lượng tham số
+
+Ảnh xám FER2013 gốc (`48 × 48`) được augment ngay trên kích thước gốc rồi resize bilinear lên `224 × 224`, lặp thành 3 kênh và chuẩn hóa theo mean `(0.485, 0.456, 0.406)` và std `(0.229, 0.224, 0.225)` của ImageNet. Bảng dưới lược bỏ chiều batch và dùng thứ tự `kênh × cao × rộng`:
+
+| Thành phần | Cấu hình chính | Kích thước đầu ra | Số tham số |
+|---|---|---|---:|
+| Đầu vào | Ảnh xám 3 kênh đã chuẩn hóa | `3 × 224 × 224` | — |
+| `stem` | `Conv 7×7 (s=2)` → `BN` → `ReLU` → `MaxPool 3×3 (s=2)` | `64 × 56 × 56` | 9.536 |
+| `layer1` (Stage 1) | 2 BasicBlock (`s=1`) | `64 × 56 × 56` | 147.968 |
+| `layer2` (Stage 2) | 2 BasicBlock (`s=2` ở block đầu) | `128 × 28 × 28` | 525.568 |
+| `layer3` (Stage 3) | 2 BasicBlock (`s=2` ở block đầu) | `256 × 14 × 14` | 2.099.712 |
+| `ca3` | Residual Coordinate Attention (`reduction=32`, `mid=8`) | `256 × 14 × 14` | 6.928 |
+| `layer4` (Stage 4) | 2 BasicBlock (`s=1`, `dilation=1`, `padding=1`) | `512 × 14 × 14` | 8.393.728 |
+| `ca4` | Residual Coordinate Attention (`reduction=32`, `mid=16`) | `512 × 14 × 14` | 26.144 |
+| `gated_avg_gem` | `avg_norm` + `gem_norm` + `gem_log_p` (1) + `pool_gate` (512) | `512` | 2.561 |
+| `dropout` | Multi-Sample Dropout (5 nhánh, `p=0.3` lúc train) | `512` | 0 |
+| `classifier` | `Linear(512, 7)` (giữ tùy chọn `'cosine'` trong code) | `7 logits` | 3.591 |
+| **Tổng cộng** | **Toàn bộ mạng `FaceBandResNet18` (v4)** | **`7 logits`** | **11.215.736** |
+
+Toàn bộ các khối cải tiến chỉ bổ sung **34.609 tham số** (`+0,31%`) so với ResNet-18 AvgPool gốc (`11.181.127` tham số).
+
+---
+
+## 3. Chi tiết các thành phần kiến trúc
+
+### 3.1. Stage 4 độ phân giải `14 × 14` (`stride=1, dilation=1`)
+* Đặt `stride = (1, 1)` trên `layer4[0].conv1` và `layer4[0].downsample[0]` để giữ nguyên bản đồ `512 × 14 × 14` (`196` vị trí thay vì `49`).
+* Sau khi v1–v3 dùng `dilation=2` đạt kỷ lục trên 6 lớp lớn (`68,45%` F1) nhưng làm giảm độ nhạy với nếp nhăn mảnh phân biệt `disgust` và `angry`, bản **v4** đặt `stage4_dilation = 1` để loại bỏ *gridding artifact* của conv giãn cách trong khi vẫn giữ lưới `14 × 14`.
+
+### 3.2. Residual Zero-Init Coordinate Attention (`ca3`, `ca4`)
+Thay cho nhánh cắt hai dải ngang cứng ở thí nghiệm ban đầu, `CoordinateAttention` tổng hợp trung bình riêng theo trục dọc `H × 1` và trục ngang `1 × W`, nén qua `Conv 1×1 → BN → SiLU` rồi sinh cặp bản đồ trọng số $A_h, A_w \in (0, 1)$:
 
 $$
-g_c = \left(\frac{1}{49}\sum_{i=1}^{49}\max(x_{c,i},10^{-6})^p\right)^{1/p}.
+\operatorname{CA}(X) = X \odot \bigl(1 + \gamma \odot (A_h \odot A_w)\bigr)
 $$
 
-Mô hình học **một số mũ dùng chung cho cả 512 kênh**. Trong mã, `gem_log_p` khởi tạo bằng 0 và $p=\exp(\text{gem\_log\_p})$, nên $p$ luôn dương và bắt đầu ở 1. Tại giá trị này, GeM lấy trung bình các giá trị đã chặn dưới. Khi $p>1$, một kích hoạt mạnh tại vài vị trí có ảnh hưởng lớn hơn lên vector toàn mặt. Ví dụ, một kênh phản ứng mạnh quanh miệng có thể giữ lại nhiều tín hiệu hơn sau pooling. Notebook tính GeM bằng FP32 và `logsumexp` để ổn định số học.
+Vector $\gamma \in \mathbb{R}^{C}$ khởi tạo bằng **0** (tham số 1D, tự động tắt `weight_decay`), bảo toàn 100% phân phối tín hiệu pretrained ở step 0 đồng thời có gradient khác 0 ngay từ bước cập nhật đầu tiên.
 
-GeM thêm **một tham số học được**, đưa tổng số tham số từ **11.181.127** với average pooling lên **11.181.128**.
+### 3.3. Gated Dual-LN Pooling (`gated_avg_gem`)
+Tính song song hai nhánh trong `FP32` và chuẩn hóa độc lập bằng hai `LayerNorm(512)` riêng:
+* **Nhánh trung bình toàn mặt:** $a = \operatorname{LN}_{\text{avg}}\bigl(\operatorname{AvgPool}(X)\bigr)$ (giữ sắc thái cơ mặt nhẹ cho `sad`, `neutral`).
+* **Nhánh cực trị cục bộ (GeM):** tính ổn định qua `logsumexp` với $p = \exp(\operatorname{clamp}(\text{gem\_log\_p}, -1, 2)) \in [0{,}37;\, 7{,}39]$, khởi tạo $p_0 = 3{,}0$:
 
-## Huấn luyện và đối chứng
+$$
+g_c = \left(\frac{1}{196}\sum_{i=1}^{196}\max(x_{c,i}, 10^{-6})^p\right)^{1/p}, \qquad m = \operatorname{LN}_{\text{gem}}(g)
+$$
 
-| Thiết lập | Giá trị của lượt GeM |
+Sau đó pha trộn theo từng kênh qua cổng học được $\sigma(\text{pool\_gate}) \in (0, 1)^{512}$:
+
+$$
+f = \bigl(1 - \sigma(\text{pool\_gate})\bigr) \odot a + \sigma(\text{pool\_gate}) \odot m \in \mathbb{R}^{512}
+$$
+
+### 3.4. Multi-Sample Dropout và Ensemble 3 Seeds
+* **Multi-Sample Dropout (`ms_dropout_samples=5`, `p=0.3`):** Chạy 5 mặt nạ dropout độc lập qua cùng một lớp `Linear(512, 7)` lúc train rồi trung bình logits; khi `eval()` chỉ chạy đúng 1 lượt (0 tham số thêm, 0 độ trễ thêm).
+* **3-Seed Aggregation & Ensemble:** Chạy `TRAIN_SEEDS = (42, 43, 44)` với `shuffle=True` chuẩn, tổng hợp `mean ± std` cho toàn bộ chỉ số (`multi_seed_summary.csv`) và trung bình cộng logits của cả 3 seeds (single-view & 2-view Flip TTA) ở cả validation lẫn `RUN_FINAL_TEST`.
+
+---
+
+## 4. Pipeline dữ liệu, huấn luyện và suy luận
+
+| Thành phần | Thiết lập mặc định (v4 — Hướng A) |
 |---|---|
-| Khởi tạo, dữ liệu | Backbone khởi tạo từ ImageNet rồi fine-tune bằng nhãn FER2013 |
-| Optimizer | AdamW, backbone LR cơ sở `2e-4`, head LR cơ sở `8e-4`, hệ số giảm LR theo tầng `0.8` |
-| Hàm mất mát | Cross-entropy với label smoothing `0.05`. Khi trộn ảnh, loss có trọng số theo hai nhãn thật |
-| Augmentation | Lật ngang, affine, chỉnh sáng và tương phản, random erasing. Ở cấp batch có 25% xác suất MixUp và 25% CutMix |
-| Lịch học | Batch 64, seed 42, tối đa 35 epoch, warmup 3 epoch rồi cosine decay |
-| Chọn checkpoint | Đánh giá trung bình trượt hàm mũ của trọng số (EMA) mỗi epoch. Ưu tiên validation Macro F1, sau đó Accuracy nếu hòa. Dừng sớm sau 10 epoch liên tiếp không cải thiện |
+| **Lọc trùng & Chia tập** | Loại exact-duplicate theo pixel `MD5` (bỏ luôn ảnh trùng nhưng mâu thuẫn nhãn); tách `10%` validation bằng `StratifiedGroupKFold` theo `dHash` 64-bit (`24.696` train / `2.738` val) kèm `SPLIT_FINGERPRINT` |
+| **Lấy mẫu (Sampler)** | `shuffle=True` chuẩn không replacement (`sampler_power=0.0`) để mỗi epoch quét 100% ảnh train và giữ calibration `ECE` tối ưu |
+| **Augmentation** | Trên ảnh gốc `48×48`: `RandomHorizontalFlip(0.5)`, `RandomAffine(±12°, ±8%, 0.9–1.1)`, `ColorJitter(0.25)`; sau chuẩn hóa: `RandomErasing(p=0.25, value='random')`. Cấp batch (`p=0.5`): `50%` MixUp ($\alpha=0{,}4$) + `50%` CutMix ($\alpha=1{,}0$) |
+| **Optimizer & Lịch học** | `AdamW`, `backbone_lr=2e-4`, `head_lr=8e-4`, `llrd=0.8`, `weight_decay=0.03` (tự động `0.0` cho mọi tham số $\le 1$D). Batch `64`, `35` epoch, warmup `3` epoch rồi cosine decay (`min_lr_ratio=0.02`), AMP `FP16`, `clip_grad_norm_(1.0)` |
+| **Loss & EMA** | `CrossEntropyLoss(label_smoothing=0.05)`, `ModelEMA(decay=0.998)`, dừng sớm sau `10` epoch không cải thiện Macro F1 |
+| **Đánh giá & Test** | Lưu riêng `best_accuracy.pt`, `best_macro_f1.pt`, `val_logits.pt`, `val_tta_logits.pt` mỗi seed; tự động xuất **Mean ± Std** và **Ensemble 3 seeds** (hỗ trợ danh sách nhiều checkpoint trong `FINAL_CHECKPOINT` khi bật `RUN_FINAL_TEST = True`) |
 
-**Mốc đối chứng** là ResNet-18 global 224 dùng average pooling ở lần chạy 3. Checkpoint epoch 20 đạt **69,58% Accuracy** và **65,67% Macro F1** trên 2.738 ảnh validation, với một lượt dự đoán mỗi ảnh. Đây là điểm của baseline. Kết quả GeM được đo riêng trên cùng split và seed.
+---
 
-## Chạy và đọc kết quả
+## 5. Tiến trình kết quả thực nghiệm
 
-Trên Kaggle, gắn dataset `msambare/fer2013`, bật GPU và Internet để tải trọng số ImageNet lần đầu, rồi chọn **Run All**. Notebook in thư mục kết quả ở dòng `Output`.
+Tất cả các lượt chạy dưới đây dùng chung `split_fingerprint = b29031b0e5...` (`2.738` ảnh validation) và `seed = 42` (v4 mở rộng sang `42, 43, 44`):
 
-- **`pooling_comparison.csv`** ghi Accuracy, Macro F1 và F1 từng lớp. Cột `delta_pp` là điểm của lượt mới trừ baseline, tính theo điểm phần trăm. Notebook kiểm tra split, seed và cấu hình trước khi ghép điểm.
-- **`history.csv`** ghi loss, chỉ số validation và số mũ `gem_p` của EMA theo epoch. **`summary.json`** ghi `gem_p` của checkpoint được chọn, số tham số và thời gian suy luận.
-- **`best_checkpoint.pth`** lưu trọng số EMA, cấu hình pooling, thứ tự nhãn và tiền xử lý. Hàm `load_checkpoint(path, device)` trong notebook dựng lại kiến trúc và chuyển mô hình sang chế độ đánh giá.
+| Phiên bản | Cấu hình chính | Val Acc (Single) | Val Macro F1 (Single) | Val Acc / F1 (2-view TTA) | Val NLL / ECE | Notebook kết quả |
+|---|---|---:|---:|---:|---:|---|
+| Pilot 128 | `128×128`, 2 dải ngang (Stage 3) | `68,37%` | `63,87%` | — | `0,935` / `0,055` | [128-bands-pilot](results/fer2013-resnet18-128-bands-pilot-2026-11-28.ipynb) |
+| Run 1 | `128×128`, Global AvgPool | `68,66%` | `63,88%` | — | `0,900` / `0,036` | [128-global-vs-bands](results/fer2013-resnet18-128-global-vs-bands-2026-11-28.ipynb) |
+| Run 2 | `128×128`, Global AvgPool (bỏ CutMix) | `68,04%` | `63,68%` | — | `0,955` / `0,085` | [128-no-cutmix](results/fer2013-resnet18-128-no-cutmix-2026-11-28.ipynb) |
+| Run 3 | `224×224`, Global AvgPool (`s2`) | `69,58%` | `65,67%` | — | `0,891` / `0,045` | [224-global-avg](results/fer2013-resnet18-224-global-avg-2026-11-28.ipynb) |
+| Run 4 | `224×224`, Global AvgPool (`lr=1e-4`) | `68,12%` | `63,62%` | — | `0,910` / `0,046` | [224-lr1e4](results/fer2013-resnet18-224-lr1e4-2026-11-28.ipynb) |
+| Run 5 (Baseline) | `224×224`, Global GeM (`s2`, $p\approx 2{,}14$) | `69,58%` (Ep 21: `69,91%`) | **`66,40%`** | — | `0,956` / `0,056` | [224-global-gem](results/fer2013-resnet18-224-global-gem-2026-11-28.ipynb) |
+| Run v1 | `s1d2` + `CA` + `avg_gem` (`1024`) + LA train `0.45` | `69,94%` | `65,48%` | `70,45%` / **`66,52%`** | `0,905` / `0,043` | [v1-avg-gem-ca-la0p45](results/fer2013-resnet18-224-v1-avg-gem-ca-la0p45-2026-11-28.ipynb) |
+| Run v2 | `s1d2` + `ResCA` + `gated_avg_gem` + `MSD 5` | `70,16%` (Ep 25) / `69,98%` (Ep 20) | `65,20%` (6 lớp lớn: `68,17%`) | **`70,56%`** / `65,41%` | `0,894` / **`0,029`** (đáy `0,870`) | [v2-gated-avg-gem-resca-msd5](results/fer2013-resnet18-224-v2-gated-avg-gem-resca-msd5-2026-11-29.ipynb) |
+| Run v3 | v2 + `CosineClassifier` + `Power Sampler 0.20` | **`70,23%`** (Ep 16) / `69,98%` (Ep 27) | `65,16%` (6 lớp lớn: **`68,45%`**) | **`70,56%`** / `65,65%` (+LA) | **`0,882`** (TTA **`0,864`**) / `0,049` | [v3-gated-avg-gem-cos-sp0p2](results/fer2013-resnet18-224-v3-gated-avg-gem-cos-sp0p2-2026-11-29.ipynb) |
+| **Run v4 (Hướng A)** | **Nền v2 sạch + `s1d1` (không dilation) + 3-Seed Ensemble** | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | [fer2013-resnet18-kaggle.ipynb](fer2013-resnet18-kaggle.ipynb) |
+
+---
+
+## 6. Cách chạy và đọc kết quả trên Kaggle
+
+1. Mở [fer2013-resnet18-kaggle.ipynb](fer2013-resnet18-kaggle.ipynb) trên Kaggle, gắn dataset `msambare/fer2013`, bật **GPU (Tesla T4)** và **Internet**.
+2. Bấm **Run All** (mặc định `TRAIN_SEEDS = (42, 43, 44)` chạy ~75–85 phút; đặt `TRAIN_SEEDS = (42,)` nếu muốn đối chứng nhanh 1 seed trước). Thư mục kết quả nằm tại `/kaggle/working/resnet18/resnet18_v4_<timestamp>/`.
+3. Để đánh giá tập `test/` (`7.178` ảnh, `111` ảnh `disgust`), đặt `RUN_FINAL_TEST = True` và gán 1 checkpoint hoặc danh sách 3 checkpoint (được in sẵn cuối cell 18) vào `FINAL_CHECKPOINT`.
+
+Các tệp sinh ra:
+* **`best_accuracy.pt`, `best_macro_f1.pt`, `val_logits.pt`, `val_tta_logits.pt`**: lưu trọng số EMA và logits validation cho từng seed.
+* **`multi_seed_per_run.csv` & `multi_seed_summary.csv`**: tổng hợp chỉ số từng seed và thống kê **Mean ± Std**.
+* **`ensemble_best_<metric>/` & `ensemble_comparison.csv`**: báo cáo đầy đủ của **Ensemble 3 seeds** (single-view & 2-view Flip TTA) kèm so sánh `delta_pp` với Lần 5.
