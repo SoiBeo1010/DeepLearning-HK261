@@ -55,11 +55,19 @@ for idx, cell in enumerate(nb.cells):
         defs = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
         exec(compile(ast.Module(body=defs, type_ignores=[]), f'defs_{idx}', 'exec'), ns)
 
-# 1. Kiểm tra preset & validate_config
+# 1. Kiểm tra preset & validate_config (v2)
 cfg_default = copy.deepcopy(ns['CFG'])
 assert cfg_default['experiment'] == 'effb0_sym_ddamfn_eac'
 assert cfg_default['use_bsd'] is True and cfg_default['use_eac'] is True
 assert cfg_default['deduplicate_train'] is True
+assert cfg_default['ddan_spatial_temp'] == 2.0
+assert cfg_default['ddan_diversity_margin'] == 0.15
+assert cfg_default['ddan_residual_alpha'] == 0.50
+assert cfg_default['att_loss_weight'] == 0.015
+assert cfg_default['eac_weight'] == 0.25
+assert cfg_default['backbone_lr'] == 2e-4 and cfg_default['head_lr'] == 8e-4
+assert cfg_default['weight_decay'] == 3.5e-2 and cfg_default['label_smoothing'] == 0.08
+assert cfg_default['mix_probability'] == 0.50 and cfg_default['cutmix_share'] == 0.50
 
 for name, preset in ns['EXPERIMENT_PRESETS'].items():
     merged = {**cfg_default, **preset}
@@ -70,6 +78,10 @@ for bad_override in [
     {'backbone': 'unknown_net'},
     {'image_size': 64},
     {'ddan_heads': 1},
+    {'ddan_spatial_temp': 0.0},
+    {'ddan_diversity_margin': 1.0},
+    {'ddan_residual_alpha': 0.0},
+    {'cutmix_share': 1.5},
     {'selection_metric': 'roc_auc'},
     {'warmup_epochs': cfg_default['epochs']},
     {'eac_weight': -0.1},
@@ -159,12 +171,18 @@ ema = ns['ModelEMA'](m_grad, decay=0.99)
 ema.update(m_grad)
 assert ema.updates == 1
 
+# Kiểm tra MixUp & CutMix đồng bộ (v2)
+for share in (0.0, 1.0):
+    mix_cfg = {**cfg_default, 'mix_probability': 1.0, 'cutmix_share': share}
+    xm, ya, yb, lam = ns['apply_synchronized_mix'](x_b, y_b, mix_cfg)
+    assert xm.shape == x_b.shape and 0.0 <= lam <= 1.0
+
 with torch.inference_mode():
     t_opt = ns['fit_temperature'](torch.randn(50, 7) * 2.0, torch.randint(0, 7, (50,)))
 assert 0.05 <= t_opt <= 10.0
 m_cal = ns['compute_metrics_from_logits'](torch.randn(50, 7), torch.randint(0, 7, (50,)))
 assert set(m_cal) == {'nll', 'ece', 'accuracy', 'macro_f1', 'balanced_accuracy', 'composite'}
-print('[OK] EAC 2-view loss, BSD/DDAN gradients, EMA, Temperature Scaling, ECE verified.')
+print('[OK] EAC 2-view loss, Sync MixUp/CutMix, BSD/DDAN gradients, EMA, Temperature Scaling, ECE verified.')
 
 # 4. Kiểm tra Deduplication (MD5 + conflict + dHash split), Gray cache & End-to-End Smoke Run (cả MFN và EffB0)
 with tempfile.TemporaryDirectory() as tmp:
@@ -256,7 +274,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (run_dir / 'ddan_eac_attention_maps.png').is_file()
         assert (run_dir / 'bsd_symmetry_maps.png').is_file()
 
-        test_metrics = ns['evaluate_final_test'](run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2)
+        test_metrics = ns['evaluate_final_test'](run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2, use_tta=False)
         assert 'accuracy' in test_metrics and 'macro_f1' in test_metrics and 'ece' in test_metrics
         print(f'[OK] Full end-to-end smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
 

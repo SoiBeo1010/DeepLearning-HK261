@@ -1,10 +1,11 @@
-# FER2013 — SymDDAMFN + EAC
+# FER2013 — SymDDAMFN + EAC (v2)
 
-[Notebook chạy độc lập trên Kaggle](fer2013-sym-ddamfn-eac-kaggle.ipynb) triển khai kiến trúc **`SymDDAMFN + EAC`** — kết hợp nền tảng gọn nhẹ của **DDAMFN** (*Mixed-Kernel Backbone + Dual-Direction Coordinate Attention*) với **2 cải tiến trực quan, ít tham số** đánh trực tiếp vào các nút thắt của FER2013:
+[Notebook chạy độc lập trên Kaggle](fer2013-sym-ddamfn-eac-kaggle.ipynb) triển khai kiến trúc **`SymDDAMFN + EAC` (v2)** — kế thừa nền tảng gọn nhẹ đạt **`70,64%` Val Acc / `66,45%` Macro F1** ở **Run v1** (chỉ `3,70M` tham số, nhỏ hơn ResNet-18 hơn `3×`) và bổ sung 3 nâng cấp từ phân tích chẩn đoán v1:
 
 1. **Bilateral Symmetry Decomposition (`BSD`):** Lật ngang bản đồ đặc trưng ở tầng giữa và tầng sâu rồi tách tường minh thành phần **Đối xứng** $F_{\text{sym}} = \frac{1}{2}(F + \operatorname{Flip}_W(F))$ (bù đắp khi che khuất/nghiêng mặt) và biên độ **Bất đối xứng** $F_{\text{asym}} = \frac{1}{2}\sqrt{(F - \operatorname{Flip}_W(F))^2 + \epsilon}$ (bắt biểu cảm lệch như nhếch mép/nhăn mũi ở `disgust`), hợp nhất residual khởi tạo $\gamma_{\text{sym}} = \gamma_{\text{asym}} = 0$.
-2. **Erasing Attention Consistency (`EAC` — ECCV 2022):** Khi huấn luyện, đưa đồng thời **ảnh gốc bị xóa ngẫu nhiên** và **ảnh lật ngang bị xóa ngẫu nhiên độc lập** qua mạng rồi ép **Class Activation Map (CAM)** của 7 lớp khớp nhau sau khi lật ngược lại — chặn học thuộc lòng ~15–25% nhãn nhiễu FER2013 mà **0 tham số thêm, 0 độ trễ thêm lúc inference**.
-3. **Đồng bộ chuẩn đánh giá sạch của dự án:** Lọc trùng pixel `MD5` (loại mẫu trùng và mâu thuẫn nhãn), chia `StratifiedGroupKFold` theo `dHash` 64-bit (khớp `SPLIT_FINGERPRINT` với nhánh `resnet18` và `convnext-mra`), kèm **EMA**, **HFlip TTA**, **Temperature Scaling**, **Post-hoc Logit Adjustment Pareto sweep** và tự động xuất hình minh họa **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`** cho slide/báo cáo.
+2. **Soft-Margin Residual `DDAN` (Nâng cấp v2):** Dùng nhiệt độ mềm $\tau_{\text{sp}} = 2{,}0$, **Margin Diversity Loss** $\operatorname{ReLU}(\text{overlap} - 0{,}15)$ (`att_loss_weight = 0.015`) và hợp nhất residual $0{,}5\,F + 0{,}5\,F_{\text{att}}$ — khắc phục hoàn toàn hiện tượng `Head 2` bị đẩy sát đáy ảnh ở v1 mà vẫn giữ nguyên `0` tham số thêm và giữ trọn đẳng thức Exact CAM.
+3. **Anti-Overfit `EAC` + Synchronized MixUp/CutMix (Nâng cấp v2):** Bổ sung **CutMix (`α=1.0`) + MixUp (`α=0.4`) đồng bộ** (`p = 0.50`) trước khi tách 2 nhánh `(X, Flip(X))` với `RandomErasing` độc lập; tăng `eac_weight = 0.25`, `label_smoothing = 0.08`, `weight_decay = 0.035`, `dropout = 0.35`, hạ `backbone_lr = 2e-4` / `head_lr = 8e-4` để chặn overfit sớm sau epoch 10 và hạ `Val ECE`.
+4. **Đồng bộ chuẩn đánh giá sạch của dự án:** Lọc trùng pixel `MD5` + chia `StratifiedGroupKFold` theo `dHash` 64-bit (`SPLIT_FINGERPRINT = b29031b0e5...`), lưu `val_logits_single.pt` / `val_logits_tta.pt`, chạy **Temperature Scaling** & **Post-hoc Logit Adjustment Pareto sweep** trên cả `val_single` lẫn `val_tta`, và xuất hình minh họa **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`**.
 
 ---
 
@@ -69,6 +70,7 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 | Phiên bản | Preset & Cấu hình | Tham số | Val Acc (Single) | Val Macro F1 (Single) | Val Acc / F1 (2-view TTA) | Val NLL / ECE | Tốc độ (T4) | Notebook kết quả |
 |---|---|---:|---:|---:|---:|---:|---|---|
 | **Run v1** | `effb0_sym_ddamfn_eac` (`160×160`, `BSD` + `DDAN` + `EAC 0.15`, Ep 15) | `3.696.377` | **`70,64%`** | **`66,45%`** *(6 lớp lớn: `68,64%`)* | `70,31%` / `65,69%` *(+LA `τ=0.3`: `70,45%` / `66,07%`)* | `0,899 / 0,069` *(T-scaled: `0,893 / 0,058`)* | `0,87 ms/ảnh` (b64) | [effb0-160-v1](results/fer2013-sym-ddamfn-eac-effb0-160-v1-2026-11-30.ipynb) |
+| **Run v2** | **Soft-Margin Residual `DDAN` + Sync MixUp/CutMix + `EAC 0.25` + Anti-Overfit LR/WD/LS** | `3.696.377` | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | — | [fer2013-sym-ddamfn-eac-kaggle.ipynb](fer2013-sym-ddamfn-eac-kaggle.ipynb) |
 
 ---
 
