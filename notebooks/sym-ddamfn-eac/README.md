@@ -71,8 +71,27 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 |---|---|---:|---:|---:|---:|---:|---|---|
 | **Run v1** | `effb0_sym_ddamfn_eac` (`160×160`, `BSD` + `DDAN` + `EAC 0.15`, Ep 15) | `3.696.377` | **`70,64%`** | **`66,45%`** *(6 lớp lớn: `68,64%`)* | `70,31%` / `65,69%` *(+LA `τ=0.3`: `70,45%` / `66,07%`)* | `0,899 / 0,069` *(T-scaled: `0,893 / 0,058`)* | `0,87 ms/ảnh` (b64) | [effb0-160-v1](results/fer2013-sym-ddamfn-eac-effb0-160-v1-2026-11-30.ipynb) |
 | **Run v2** | `effb0_sym_ddamfn_eac` v2 (Sync `CutMix` + `EAC 0.25` + `LS 0.08` + `LR 2e-4`, Ep 29 — *over-regularized & xung đột `CutMix × BSD/EAC`*) | `3.696.377` | `69,69%` | `65,32%` *(angry `66,67%`)* | `69,91%` / `65,30%` *(+LA `τ=0.4`: `69,76%` / `66,10%`)* | `0,920 / 0,055` *(Ep 40 ECE: `0,049`)* | `0,89 ms/ảnh` (b64) | [effb0-160-v2](results/fer2013-sym-ddamfn-eac-effb0-160-v2-2026-12-01.ipynb) |
-| **Run v3 (1 seed)** | `effb0_sym_ddamfn_eac` v3 (Bounded `DDAN` + Nền v1 tắt `CutMix`, `WD 0.03`, Ep 17 — *kỷ lục `Macro F1` & `disgust`*) | `3.696.309` | `70,12%` *(+LA `τ=0.1`: `70,16%`)* | **`66,71%`** *(`disgust` **`59,02%`**, Balanced **`64,54%`**)* | `69,94%` / `65,66%` *(+LA `τ=0.1`: `69,94%` / `66,30%`)* | `0,913 / 0,074` *(đáy `0,878`, T-scaled `0,905 / 0,055`)* | `0,92 ms/ảnh` (b64) | [effb0-160-v3](results/fer2013-sym-ddamfn-eac-effb0-160-v3-2026-12-01.ipynb) |
-| **Run v3 (3-Seed Ensemble)** | **v3 với `TRAIN_SEEDS = (42, 43, 44)` + Ensemble 3 seeds** *(tổng `11,09M` < 1× ResNet-18)* | `11.088.927` *(3 × 3,70M)* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | — | [fer2013-sym-ddamfn-eac-kaggle.ipynb](fer2013-sym-ddamfn-eac-kaggle.ipynb) |
+| **Run v3 (1 seed)** | `effb0_sym_ddamfn_eac` v3 (Bounded `DDAN` + Nền v1 tắt `CutMix`, `WD 0.03`, Ep 17 — *kỷ lục `Macro F1` & `disgust` trên Val*) | `3.696.309` | `70,12%` *(+LA `τ=0.1`: `70,16%`)* | **`66,71%`** *(`disgust` **`59,02%`**, Balanced **`64,54%`**)* | `69,94%` / `65,66%` *(+LA `τ=0.1`: `69,94%` / `66,30%`)* | `0,913 / 0,074` *(đáy `0,878`, T-scaled `0,905 / 0,055`)* | `0,92 ms/ảnh` (b64) | [effb0-160-v3](results/fer2013-sym-ddamfn-eac-effb0-160-v3-2026-12-01.ipynb) |
+| **Run v3 (3-Seed Mean ± Std)** | `effb0_sym_ddamfn_eac` v3 (`TRAIN_SEEDS = (42, 43, 44)`, từng seed riêng lẻ) | `3.696.309` | `69,87% ± 0,22%` | `65,72% ± 0,56%` | `70,03% ± 0,26%` / `65,49% ± 0,18%` | `0,900 ± 0,011` / `0,062 ± 0,011` | `0,90 ms/ảnh` (b64) | [effb0-160-v3-3seed-test](results/fer2013-sym-ddamfn-eac-effb0-160-v3-3seed-test-2026-12-01.ipynb) |
+| **Run v3 (3-Seed Ensemble)** | **Ensemble 3 seeds (`42, 43, 44`) — tổng `11,09M` (< 1× ResNet-18 `11,22M`)** | **`11.088.927`** *(3 × 3,70M)* | **`70,89%`** *(+LA `τ=0.5`: **`70,89%`**)* | `65,89%` *(+LA `τ=0.5`: **`66,58%`**, Balanced **`65,75%`**)* | `70,85%` / `66,14%` *(+LA `τ=0.4`: `70,67%` / `66,46%`)* | **`0,854 / 0,044`** *(T=`1,027`: `0,854 / 0,042`)* | `2,69 ms/ảnh` (3× b64) | [effb0-160-v3-3seed-test](results/fer2013-sym-ddamfn-eac-effb0-160-v3-3seed-test-2026-12-01.ipynb) |
+
+### Kết quả Final Test chính thức (`test/` — `7.178` ảnh, `models = 3`, `tta = False`, `tau = 0.0`)
+
+Đánh giá 1 lần cuối trên tập `test/` của FER2013 bằng **v3 3-Seed Ensemble** (1-view, không TTA, không chỉnh prior `tau = 0.0`), ghi nhận minh bạch `493 / 7.178 (6,87%)` ảnh trùng pixel `MD5` cố hữu giữa `train/` và `test/` của bộ dữ liệu FER2013 gốc:
+
+- **Test Accuracy:** **`72,21%`** (`5.183 / 7.178`) · **Test Macro F1:** **`70,80%`** · **Balanced Accuracy:** **`69,21%`** · **Composite:** **`71,50%`**
+- **Test NLL:** **`0,8234`** · **Test ECE (15 bins):** **`0,0410`**
+
+| Lớp cảm xúc | Support | Precision | Recall | F1-score |
+|---|---:|---:|---:|---:|
+| `angry` | `958` | `67,58%` | `64,61%` | `66,06%` |
+| `disgust` | `111` | **`88,16%`** | `60,36%` | **`71,66%`** |
+| `fear` | `1.024` | `65,75%` | `51,56%` | `57,80%` |
+| `happy` | `1.774` | `89,12%` | **`90,02%`** | **`89,57%`** |
+| `neutral` | `1.233` | `60,21%` | `77,70%` | `67,85%` |
+| `sad` | `1.247` | `62,69%` | `59,82%` | `61,22%` |
+| `surprise` | `831` | `82,47%` | `80,39%` | **`81,41%`** |
+| **Tổng / Macro avg** | **`7.178`** | **`73,71%`** | **`69,21%`** | **`70,80%`** |
 
 ---
 
