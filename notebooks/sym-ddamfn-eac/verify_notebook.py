@@ -67,7 +67,7 @@ assert cfg_default['eac_weight'] == 0.15
 assert cfg_default['backbone_lr'] == 3e-4 and cfg_default['head_lr'] == 1.2e-3
 assert cfg_default['weight_decay'] == 3.0e-2 and cfg_default['label_smoothing'] == 0.05
 assert cfg_default['mix_probability'] == 0.30 and cfg_default['cutmix_share'] == 0.0
-assert cfg_default['train_seeds'] == [42]
+assert cfg_default['train_seeds'] == [42, 43, 44]
 
 for name, preset in ns['EXPERIMENT_PRESETS'].items():
     merged = {**cfg_default, **preset}
@@ -213,6 +213,7 @@ with tempfile.TemporaryDirectory() as tmp:
             data_dir=str(data_root),
             output_root=str(out_root),
             cache_dir=str(cache_dir),
+            train_seeds=[42],
             image_size=112,
             pretrained=False,
             device='cpu',
