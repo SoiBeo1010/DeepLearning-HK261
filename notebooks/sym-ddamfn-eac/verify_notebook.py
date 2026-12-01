@@ -55,19 +55,19 @@ for idx, cell in enumerate(nb.cells):
         defs = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
         exec(compile(ast.Module(body=defs, type_ignores=[]), f'defs_{idx}', 'exec'), ns)
 
-# 1. Kiểm tra preset & validate_config (v2)
+# 1. Kiểm tra preset & validate_config (v3)
 cfg_default = copy.deepcopy(ns['CFG'])
 assert cfg_default['experiment'] == 'effb0_sym_ddamfn_eac'
 assert cfg_default['use_bsd'] is True and cfg_default['use_eac'] is True
 assert cfg_default['deduplicate_train'] is True
-assert cfg_default['ddan_spatial_temp'] == 2.0
-assert cfg_default['ddan_diversity_margin'] == 0.15
+assert cfg_default['ddan_diversity_margin'] == 0.05
 assert cfg_default['ddan_residual_alpha'] == 0.50
-assert cfg_default['att_loss_weight'] == 0.015
-assert cfg_default['eac_weight'] == 0.25
-assert cfg_default['backbone_lr'] == 2e-4 and cfg_default['head_lr'] == 8e-4
-assert cfg_default['weight_decay'] == 3.5e-2 and cfg_default['label_smoothing'] == 0.08
-assert cfg_default['mix_probability'] == 0.50 and cfg_default['cutmix_share'] == 0.50
+assert cfg_default['att_loss_weight'] == 0.02
+assert cfg_default['eac_weight'] == 0.15
+assert cfg_default['backbone_lr'] == 3e-4 and cfg_default['head_lr'] == 1.2e-3
+assert cfg_default['weight_decay'] == 3.0e-2 and cfg_default['label_smoothing'] == 0.05
+assert cfg_default['mix_probability'] == 0.30 and cfg_default['cutmix_share'] == 0.0
+assert cfg_default['train_seeds'] == [42]
 
 for name, preset in ns['EXPERIMENT_PRESETS'].items():
     merged = {**cfg_default, **preset}
@@ -78,10 +78,10 @@ for bad_override in [
     {'backbone': 'unknown_net'},
     {'image_size': 64},
     {'ddan_heads': 1},
-    {'ddan_spatial_temp': 0.0},
     {'ddan_diversity_margin': 1.0},
     {'ddan_residual_alpha': 0.0},
     {'cutmix_share': 1.5},
+    {'train_seeds': []},
     {'selection_metric': 'roc_auc'},
     {'warmup_epochs': cfg_default['epochs']},
     {'eac_weight': -0.1},
@@ -111,12 +111,8 @@ for preset_name in (
     assert torch.isfinite(out['logits']).all() and torch.isfinite(out['cam']).all()
     assert 0.0 <= float(out['att_loss'].item()) <= 1.0001
     assert out['head_maps'].shape[:2] == (2, c['ddan_heads'])
-    torch.testing.assert_close(
-        out['head_maps'].sum(dim=(2, 3)),
-        torch.ones(2, c['ddan_heads']),
-        atol=1e-4,
-        rtol=1e-4,
-    )
+    # v3 Bounded CoordAtt: mọi giá trị bản đồ chú ý nằm chặt trong (0, 1), không phóng đại biên 10x
+    assert float(out['head_maps'].min().item()) > 0.0 and float(out['head_maps'].max().item()) < 1.0
 
     # Exact CAM identity: mean_{h,w}(CAM) + classifier.bias == logits
     cam_pooled = out['cam'].mean(dim=(2, 3)) + m.classifier.bias
@@ -163,7 +159,7 @@ tot.backward()
 assert m_grad.bsd_mid.gamma_sym.grad is not None and m_grad.bsd_mid.gamma_asym.grad is not None
 assert m_grad.bsd_deep.gamma_sym.grad is not None and m_grad.bsd_deep.gamma_asym.grad is not None
 assert m_grad.ddan.head_logits.grad is not None
-assert all(h.spatial_h.weight.grad is not None and h.spatial_w.weight.grad is not None for h in m_grad.ddan.heads)
+assert all(h.conv_h.weight.grad is not None and h.conv_w.weight.grad is not None for h in m_grad.ddan.heads)
 assert all(p.grad is not None for p in m_grad.classifier.parameters())
 assert torch.isfinite(tot) and float(cls_l) > 0 and float(att_l) >= 0 and float(eac_l) >= 0
 
@@ -246,37 +242,44 @@ with tempfile.TemporaryDirectory() as tmp:
             assert ns['manifest_fingerprint'](manifest) == ns['manifest_fingerprint'](manifest2)
             print('[OK] Deduplication (MD5 + conflict + dHash StratifiedGroupKFold) & Gray disk cache verified.')
 
-        run_dir = out_root / f'smoke_{smoke_preset}'
-        run_dir.mkdir(parents=True, exist_ok=True)
-        manifest.to_csv(run_dir / 'split_manifest.csv', index=False)
-        train_counts = np.bincount(manifest.loc[manifest['split'] == 'train', 'label'].to_numpy(), minlength=7).tolist()
-        meta = {
-            'config': smoke_cfg,
-            'model_config': ns['model_spec'](smoke_cfg),
-            'classes': list(ns['CLASS_NAMES']),
-            'class_counts': train_counts,
-            'checkpoint_file': 'best_checkpoint.pth',
-        }
-        (run_dir / 'training.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
+        if smoke_preset == 'effb0_sym_ddamfn_eac':
+            # Kiểm tra Multi-Seed (2 seeds) + Ensemble logits + Ensemble final test evaluation
+            smoke_cfg['train_seeds'] = [42, 43]
+            run_dir = out_root / f'smoke_{smoke_preset}_ens'
+            run_dir.mkdir(parents=True, exist_ok=True)
+            res = ns['run_multi_seed_training'](smoke_cfg, data_root, run_dir, torch.device('cpu'))
+            assert len(res['checkpoints']) == 2
+            assert (run_dir / 'multi_seed_per_run.csv').is_file()
+            assert (run_dir / 'multi_seed_summary.csv').is_file()
+            assert (run_dir / 'val_logits_single.pt').is_file()
+            assert (run_dir / 'val_logits_tta.pt').is_file()
+            ns['visualize_bsd_and_eac'](res['best_model'], loaders['val'], torch.device('cpu'), run_dir, max_samples=3)
+            assert (run_dir / 'ddan_eac_attention_maps.png').is_file()
+            assert (run_dir / 'bsd_symmetry_maps.png').is_file()
+            test_metrics = ns['evaluate_final_test'](
+                run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2, use_tta=False, checkpoints=res['checkpoints'],
+            )
+            assert 'accuracy' in test_metrics and 'macro_f1' in test_metrics and 'ece' in test_metrics
+            print(f'[OK] Full Multi-Seed (2 seeds) + Ensemble smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
+        else:
+            run_dir = out_root / f'smoke_{smoke_preset}'
+            run_dir.mkdir(parents=True, exist_ok=True)
+            res = ns['run_multi_seed_training'](smoke_cfg, data_root, run_dir, torch.device('cpu'))
+            assert len(res['history_df']) == 2
+            assert (run_dir / 'best_checkpoint.pth').is_file()
+            assert (run_dir / 'history.csv').is_file()
+            assert (res['history_df']['train_eac_loss'] >= 0).all()
 
-        m_smoke = ns['build_model'](smoke_cfg, pretrained=False)
-        best_m, payload, hist = ns['run_training'](m_smoke, smoke_cfg, loaders, train_counts, run_dir, torch.device('cpu'))
-        assert len(hist) == 2
-        assert (run_dir / 'best_checkpoint.pth').is_file()
-        assert (run_dir / 'history.csv').is_file()
-        assert (hist['train_eac_loss'] >= 0).all()
+            reloaded, loaded_payload = ns['load_trained_model'](run_dir / 'best_checkpoint.pth', torch.device('cpu'))
+            assert loaded_payload['epoch'] == res['best_payload']['epoch']
 
-        reloaded, loaded_payload = ns['load_trained_model'](run_dir / 'best_checkpoint.pth', torch.device('cpu'))
-        assert loaded_payload['epoch'] == payload['epoch']
+            ns['visualize_bsd_and_eac'](reloaded, loaders['val'], torch.device('cpu'), run_dir, max_samples=3)
+            assert (run_dir / 'ddan_eac_attention_maps.png').is_file()
+            assert (run_dir / 'bsd_symmetry_maps.png').is_file()
 
-        # Kiểm tra vẽ BSD & DDAN/EAC CAM heatmaps
-        ns['visualize_bsd_and_eac'](reloaded, loaders['val'], torch.device('cpu'), run_dir, max_samples=3)
-        assert (run_dir / 'ddan_eac_attention_maps.png').is_file()
-        assert (run_dir / 'bsd_symmetry_maps.png').is_file()
-
-        test_metrics = ns['evaluate_final_test'](run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2, use_tta=False)
-        assert 'accuracy' in test_metrics and 'macro_f1' in test_metrics and 'ece' in test_metrics
-        print(f'[OK] Full end-to-end smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
+            test_metrics = ns['evaluate_final_test'](run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2, use_tta=False)
+            assert 'accuracy' in test_metrics and 'macro_f1' in test_metrics and 'ece' in test_metrics
+            print(f'[OK] Full end-to-end smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
 
 # 5. Bảo đảm không notebook gốc nào bị thay đổi
 for p, digest in protected_notebooks.items():

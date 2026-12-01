@@ -1,11 +1,11 @@
-# FER2013 — SymDDAMFN + EAC (v2)
+# FER2013 — SymDDAMFN + EAC (v3)
 
-[Notebook chạy độc lập trên Kaggle](fer2013-sym-ddamfn-eac-kaggle.ipynb) triển khai kiến trúc **`SymDDAMFN + EAC` (v2)** — kế thừa nền tảng gọn nhẹ đạt **`70,64%` Val Acc / `66,45%` Macro F1** ở **Run v1** (chỉ `3,70M` tham số, nhỏ hơn ResNet-18 hơn `3×`) và bổ sung 3 nâng cấp từ phân tích chẩn đoán v1:
+[Notebook chạy độc lập trên Kaggle](fer2013-sym-ddamfn-eac-kaggle.ipynb) triển khai kiến trúc **`SymDDAMFN + EAC` (v3)** (`3.696.309` tham số cho `effb0`, `1.725.697` tham số cho `mfn`) — khôi phục nền huấn luyện thắng kỷ lục Single-View **`70,64%` Val Acc / `66,45%` Macro F1** của **Run v1** kết hợp 3 nâng cấp từ phân tích v1 & v2:
 
-1. **Bilateral Symmetry Decomposition (`BSD`):** Lật ngang bản đồ đặc trưng ở tầng giữa và tầng sâu rồi tách tường minh thành phần **Đối xứng** $F_{\text{sym}} = \frac{1}{2}(F + \operatorname{Flip}_W(F))$ (bù đắp khi che khuất/nghiêng mặt) và biên độ **Bất đối xứng** $F_{\text{asym}} = \frac{1}{2}\sqrt{(F - \operatorname{Flip}_W(F))^2 + \epsilon}$ (bắt biểu cảm lệch như nhếch mép/nhăn mũi ở `disgust`), hợp nhất residual khởi tạo $\gamma_{\text{sym}} = \gamma_{\text{asym}} = 0$.
-2. **Soft-Margin Residual `DDAN` (Nâng cấp v2):** Dùng nhiệt độ mềm $\tau_{\text{sp}} = 2{,}0$, **Margin Diversity Loss** $\operatorname{ReLU}(\text{overlap} - 0{,}15)$ (`att_loss_weight = 0.015`) và hợp nhất residual $0{,}5\,F + 0{,}5\,F_{\text{att}}$ — khắc phục hoàn toàn hiện tượng `Head 2` bị đẩy sát đáy ảnh ở v1 mà vẫn giữ nguyên `0` tham số thêm và giữ trọn đẳng thức Exact CAM.
-3. **Anti-Overfit `EAC` + Synchronized MixUp/CutMix (Nâng cấp v2):** Bổ sung **CutMix (`α=1.0`) + MixUp (`α=0.4`) đồng bộ** (`p = 0.50`) trước khi tách 2 nhánh `(X, Flip(X))` với `RandomErasing` độc lập; tăng `eac_weight = 0.25`, `label_smoothing = 0.08`, `weight_decay = 0.035`, `dropout = 0.35`, hạ `backbone_lr = 2e-4` / `head_lr = 8e-4` để chặn overfit sớm sau epoch 10 và hạ `Val ECE`.
-4. **Đồng bộ chuẩn đánh giá sạch của dự án:** Lọc trùng pixel `MD5` + chia `StratifiedGroupKFold` theo `dHash` 64-bit (`SPLIT_FINGERPRINT = b29031b0e5...`), lưu `val_logits_single.pt` / `val_logits_tta.pt`, chạy **Temperature Scaling** & **Post-hoc Logit Adjustment Pareto sweep** trên cả `val_single` lẫn `val_tta`, và xuất hình minh họa **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`**.
+1. **Bilateral Symmetry Decomposition (`BSD`):** Lật ngang bản đồ đặc trưng ở tầng giữa và tầng sâu rồi tách tường minh thành phần **Đối xứng** $F_{\text{sym}} = \frac{1}{2}(F + \operatorname{Flip}_W(F))$ (bù đắp khi che khuất/nghiêng mặt) và biên độ **Bất đối xứng** $F_{\text{asym}} = \frac{1}{2}\sqrt{(F - \operatorname{Flip}_W(F))^2 + \epsilon}$ (bắt biểu cảm lệch như `disgust`), hợp nhất residual khởi tạo $\gamma_{\text{sym}} = \gamma_{\text{asym}} = 0$.
+2. **Bounded Coordinate Attention `DDAN` + Zero-Mean Decorrelation (Nâng cấp v3):** Loại bỏ hoàn toàn phép nhân `softmax(H×W) * (H×W)` vốn đẩy `Head 2` sát mép đáy ảnh ở v1/v2; quay về đúng **Coordinate Attention bị chặn mượt $(0, 1)$ chuẩn DDAMFN** ($M_k = A_h \odot A_w$) + hợp nhất residual $0{,}5\,F + 0{,}5\,F_{\text{att}}$ + phạt tương quan Pearson trên bản đồ trừ trung bình $\operatorname{ReLU}(\rho_{ij}^2 - 0{,}05)$ (`att_loss_weight = 0.02`), bảo toàn 100% đẳng thức Exact CAM.
+3. **Nền huấn luyện sạch v1 (Tắt hoàn toàn `CutMix`) + Multi-Seed Ensemble:** Tắt `CutMix` (`cutmix_share = 0.0`) do v2 chứng minh xung đột với tính đối xứng `BSD` và `EAC`; khôi phục `LR 3e-4 / 1.2e-3`, `LS 0.05`, `MixUp 0.30`, `EAC 0.15`, chỉ nâng nhẹ `weight_decay = 0.03`. Bổ sung **`TRAIN_SEEDS`** (mặc định `(42,)` để đối chứng nhanh; đổi thành `(42, 43, 44)` để chạy **Ensemble 3 seeds chỉ `3 × 3,70M = 11,09M` tham số — vẫn nhỏ hơn 1 mạng ResNet-18 đơn lẻ `11,22M`!**).
+4. **Đồng bộ chuẩn đánh giá sạch của dự án:** Lọc trùng pixel `MD5` + chia `StratifiedGroupKFold` theo `dHash` 64-bit (`SPLIT_FINGERPRINT = b29031b0e5...`), lưu `val_logits_single.pt` / `val_logits_tta.pt`, xuất `multi_seed_summary.csv`, chạy **Temperature Scaling** & **Post-hoc Logit Adjustment** trên cả `single` lẫn `tta`, và xuất hình minh họa **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`**.
 
 ---
 
@@ -36,14 +36,14 @@ Notebook hỗ trợ **2 họ backbone gọn**, mỗi họ có đủ **4 preset �
 
 | Preset | Backbone | Ảnh | Pretrained | `BSD` | `EAC` | Số tham số | Lưới `CAM` |
 |---|---|---:|---|---|---|---:|---|
-| `effb0_ddamfn_base` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Tắt | Tắt | `3.629.769` | `10×10` |
-| `effb0_ddamfn_bsd` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Bật | Tắt | `3.696.377` | `10×10` |
-| `effb0_ddamfn_eac` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Tắt | Bật | `3.629.769` | `10×10` |
-| **`effb0_sym_ddamfn_eac` (mặc định)** | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | **Bật** | **Bật** | **`3.696.377`** | `10×10` |
-| `mfn_ddamfn_base` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Tắt | Tắt | `1.574.085` | `7×7` |
-| `mfn_ddamfn_bsd` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Bật | Tắt | `1.725.765` | `7×7` |
-| `mfn_ddamfn_eac` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Tắt | Bật | `1.574.085` | `7×7` |
-| **`mfn_sym_ddamfn_eac`** | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | **Bật** | **Bật** | **`1.725.765`** | `7×7` |
+| `effb0_ddamfn_base` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Tắt | Tắt | `3.629.701` | `10×10` |
+| `effb0_ddamfn_bsd` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Bật | Tắt | `3.696.309` | `10×10` |
+| `effb0_ddamfn_eac` | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | Tắt | Bật | `3.629.701` | `10×10` |
+| **`effb0_sym_ddamfn_eac` (mặc định)** | `EfficientNet-B0` (HiRes `s6=1`) | `160×160` | ImageNet (`torchvision`) | **Bật** | **Bật** | **`3.696.309`** | `10×10` |
+| `mfn_ddamfn_base` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Tắt | Tắt | `1.574.017` | `7×7` |
+| `mfn_ddamfn_bsd` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Bật | Tắt | `1.725.697` | `7×7` |
+| `mfn_ddamfn_eac` | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | Tắt | Bật | `1.574.017` | `7×7` |
+| **`mfn_sym_ddamfn_eac`** | `MixedFeatureNet` (DDAMFN gốc) | `112×112` | From-scratch / `MFN_msceleb` | **Bật** | **Bật** | **`1.725.697`** | `7×7` |
 
 - `effb0_sym_ddamfn_eac` (`~3,70M` tham số) **nhỏ hơn ResNet-18 (`11,22M`) hơn 3×**, **nhỏ hơn CCT_ResNet (`23,82M`) 6,4×**, **nhỏ hơn ConvNeXt-Tiny (`~28M`) 7,6×**, và tải trọng số ImageNet tự động 1-click trên Kaggle.
 - `mfn_sym_ddamfn_eac` (`~1,73M` tham số) là kiến trúc **MixedFeatureNet (`MDConv 3×3/5×5/7×7/9×9`)** chuẩn DDAMFN, chạy siêu nhẹ ở `112×112` (hỗ trợ chạy thuần from-scratch 90 epoch hoặc nạp thêm trọng số Face-Pretrained `MFN_msceleb.pth` qua `CFG['backbone_weights_path']`).
@@ -71,6 +71,7 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 |---|---|---:|---:|---:|---:|---:|---|---|
 | **Run v1** | `effb0_sym_ddamfn_eac` (`160×160`, `BSD` + `DDAN` + `EAC 0.15`, Ep 15) | `3.696.377` | **`70,64%`** | **`66,45%`** *(6 lớp lớn: `68,64%`)* | `70,31%` / `65,69%` *(+LA `τ=0.3`: `70,45%` / `66,07%`)* | `0,899 / 0,069` *(T-scaled: `0,893 / 0,058`)* | `0,87 ms/ảnh` (b64) | [effb0-160-v1](results/fer2013-sym-ddamfn-eac-effb0-160-v1-2026-11-30.ipynb) |
 | **Run v2** | `effb0_sym_ddamfn_eac` v2 (Sync `CutMix` + `EAC 0.25` + `LS 0.08` + `LR 2e-4`, Ep 29 — *over-regularized & xung đột `CutMix × BSD/EAC`*) | `3.696.377` | `69,69%` | `65,32%` *(angry `66,67%`)* | `69,91%` / `65,30%` *(+LA `τ=0.4`: `69,76%` / `66,10%`)* | `0,920 / 0,055` *(Ep 40 ECE: `0,049`)* | `0,89 ms/ảnh` (b64) | [effb0-160-v2](results/fer2013-sym-ddamfn-eac-effb0-160-v2-2026-12-01.ipynb) |
+| **Run v3** | **Bounded `DDAN` (Zero-Mean Decorrelation) + Nền v1 sạch (tắt `CutMix`, `WD 0.03`) + Multi-Seed Ensemble** | `3.696.309` | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | — | [fer2013-sym-ddamfn-eac-kaggle.ipynb](fer2013-sym-ddamfn-eac-kaggle.ipynb) |
 
 ---
 
