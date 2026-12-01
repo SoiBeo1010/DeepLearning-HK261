@@ -70,7 +70,7 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 | Phiên bản | Preset & Cấu hình | Tham số | Val Acc (Single) | Val Macro F1 (Single) | Val Acc / F1 (2-view TTA) | Val NLL / ECE | Tốc độ (T4) | Notebook kết quả |
 |---|---|---:|---:|---:|---:|---:|---|---|
 | **Run v1** | `effb0_sym_ddamfn_eac` (`160×160`, `BSD` + `DDAN` + `EAC 0.15`, Ep 15) | `3.696.377` | **`70,64%`** | **`66,45%`** *(6 lớp lớn: `68,64%`)* | `70,31%` / `65,69%` *(+LA `τ=0.3`: `70,45%` / `66,07%`)* | `0,899 / 0,069` *(T-scaled: `0,893 / 0,058`)* | `0,87 ms/ảnh` (b64) | [effb0-160-v1](results/fer2013-sym-ddamfn-eac-effb0-160-v1-2026-11-30.ipynb) |
-| **Run v2** | **Soft-Margin Residual `DDAN` + Sync MixUp/CutMix + `EAC 0.25` + Anti-Overfit LR/WD/LS** | `3.696.377` | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | — | [fer2013-sym-ddamfn-eac-kaggle.ipynb](fer2013-sym-ddamfn-eac-kaggle.ipynb) |
+| **Run v2** | `effb0_sym_ddamfn_eac` v2 (Sync `CutMix` + `EAC 0.25` + `LS 0.08` + `LR 2e-4`, Ep 29 — *over-regularized & xung đột `CutMix × BSD/EAC`*) | `3.696.377` | `69,69%` | `65,32%` *(angry `66,67%`)* | `69,91%` / `65,30%` *(+LA `τ=0.4`: `69,76%` / `66,10%`)* | `0,920 / 0,055` *(Ep 40 ECE: `0,049`)* | `0,89 ms/ảnh` (b64) | [effb0-160-v2](results/fer2013-sym-ddamfn-eac-effb0-160-v2-2026-12-01.ipynb) |
 
 ---
 
