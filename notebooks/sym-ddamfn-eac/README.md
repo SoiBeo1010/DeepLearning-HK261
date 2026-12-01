@@ -71,7 +71,7 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 |---|---|---:|---:|---:|---:|---:|---|---|
 | **Run v1** | `effb0_sym_ddamfn_eac` (`160×160`, `BSD` + `DDAN` + `EAC 0.15`, Ep 15) | `3.696.377` | **`70,64%`** | **`66,45%`** *(6 lớp lớn: `68,64%`)* | `70,31%` / `65,69%` *(+LA `τ=0.3`: `70,45%` / `66,07%`)* | `0,899 / 0,069` *(T-scaled: `0,893 / 0,058`)* | `0,87 ms/ảnh` (b64) | [effb0-160-v1](results/fer2013-sym-ddamfn-eac-effb0-160-v1-2026-11-30.ipynb) |
 | **Run v2** | `effb0_sym_ddamfn_eac` v2 (Sync `CutMix` + `EAC 0.25` + `LS 0.08` + `LR 2e-4`, Ep 29 — *over-regularized & xung đột `CutMix × BSD/EAC`*) | `3.696.377` | `69,69%` | `65,32%` *(angry `66,67%`)* | `69,91%` / `65,30%` *(+LA `τ=0.4`: `69,76%` / `66,10%`)* | `0,920 / 0,055` *(Ep 40 ECE: `0,049`)* | `0,89 ms/ảnh` (b64) | [effb0-160-v2](results/fer2013-sym-ddamfn-eac-effb0-160-v2-2026-12-01.ipynb) |
-| **Run v3** | **Bounded `DDAN` (Zero-Mean Decorrelation) + Nền v1 sạch (tắt `CutMix`, `WD 0.03`) + Multi-Seed Ensemble** | `3.696.309` | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | *Chờ chạy* | — | [fer2013-sym-ddamfn-eac-kaggle.ipynb](fer2013-sym-ddamfn-eac-kaggle.ipynb) |
+| **Run v3 (1 seed)** | `effb0_sym_ddamfn_eac` v3 (Bounded `DDAN` + Nền v1 tắt `CutMix`, `WD 0.03`, Ep 17 — *kỷ lục `Macro F1` & `disgust`*) | `3.696.309` | `70,12%` *(+LA `τ=0.1`: `70,16%`)* | **`66,71%`** *(`disgust` **`59,02%`**, Balanced **`64,54%`**)* | `69,94%` / `65,66%` *(+LA `τ=0.1`: `69,94%` / `66,30%`)* | `0,913 / 0,074` *(đáy `0,878`, T-scaled `0,905 / 0,055`)* | `0,92 ms/ảnh` (b64) | [effb0-160-v3](results/fer2013-sym-ddamfn-eac-effb0-160-v3-2026-12-01.ipynb) |
 
 ---
 
