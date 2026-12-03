@@ -30,7 +30,7 @@ DL/
 │   ├── cct/                   # CCT + ResNet18, bản local và Kaggle
 │   ├── custom-cnn/            # CNN tự thiết kế, bản Kaggle
 │   └── pair-correction/       # MobileNetV3, bản Kaggle và script kiểm tra
-├── docs/                      # Tài liệu kiến trúc CCT
+├── docs/                      # Tài liệu kiến trúc CCT và review SymDDAMFN + EAC
 ├── models/                    # Checkpoint cục bộ
 ├── outputs/                   # Kết quả và báo cáo của các run cục bộ
 ├── tests/                     # Kiểm thử inference và training
