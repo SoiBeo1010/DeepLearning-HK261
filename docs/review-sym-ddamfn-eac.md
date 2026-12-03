@@ -55,13 +55,46 @@ Checks run for this branch, on CPU with synthetic data:
 
 ## Runs still needed on Kaggle
 
+### Kaggle setup (all runs)
+
+1. Import `notebooks/sym-ddamfn-eac/fer2013-sym-ddamfn-eac-kaggle.ipynb` from this branch into Kaggle (File > Import Notebook).
+2. Add the dataset `msambare/fer2013`. The notebook finds it at `/kaggle/input/datasets/msambare/fer2013` or any single `*/train/angry` under `/kaggle/input`.
+3. Set the accelerator to GPU and turn Internet on, because training downloads the ImageNet EfficientNet-B0 weights.
+4. Use Save Version > Save & Run All. Everything in `/kaggle/working` is kept as the version's output.
+
 ### Test breakdown (I-2, I-3)
 
-Rerun the test cell (`RUN_FINAL_TEST = True`, same `POSTHOC_TAU = 0.0` and `TEST_USE_TTA = False`) with the three v3 checkpoints `seed_42/43/44/best_checkpoint.pth`.
-- If the checkpoints are still saved, this takes minutes.
-- If not, retraining the 3 seeds takes about 2 to 2.5 GPU hours.
+This uses the same checkpoints and settings as the reported 72.21% (`POSTHOC_TAU = 0.0`, `TEST_USE_TTA = False`), so nothing gets tuned on test. Pick the path that fits:
 
-This uses the same checkpoints and settings as the reported 72.21%, so nothing gets tuned on test.
+**A. The v3 3-seed run's output is still saved** (folder `fer2013_effb0_sym_ddamfn_eac_v3_s3_20261201_141224`). This takes minutes.
+
+1. Add that notebook version's output as an input (Add Input > Notebooks).
+2. Run these cells in order:
+   - Every cell from the top through section 4.
+   - The first code cell of section 6, which defines `export_split_report`.
+   - The section 7 cell, leaving `RUN_FINAL_TEST = False`. It only defines `evaluate_final_test`.
+
+   Skip section 5 (training) and the second code cell of section 6 (validation plots, which needs a training run).
+3. Add and run one cell. It copies the old run to `/kaggle/working`, because `/kaggle/input` is read-only and the function writes its reports next to the checkpoints:
+
+```python
+import shutil
+OLD_RUN = next(Path('/kaggle/input').glob('**/fer2013_effb0_sym_ddamfn_eac_v3_s3_20261201_141224'))
+RERUN_DIR = Path('/kaggle/working/v3_s3_test_breakdown')
+shutil.copytree(OLD_RUN, RERUN_DIR, dirs_exist_ok=True)
+test_metrics = evaluate_final_test(
+    RERUN_DIR, DATA_ROOT, DEVICE, posthoc_tau=0.0, use_tta=False,
+    checkpoints=sorted(RERUN_DIR.glob('seed_*/best_checkpoint.pth')),
+)
+```
+
+The headline line should print the same 72.21% as before. That confirms the same models were scored.
+
+**B. The output is gone.** This takes about 2 to 2.5 GPU hours.
+
+Keep `EXPERIMENT = 'effb0_sym_ddamfn_eac'`, set `RUN_FINAL_TEST = True` in the last cell, and Save & Run All. GPU training is not bit-for-bit repeatable, so the new ensemble may land a little away from 72.21%. Report the new run's numbers together.
+
+Either way, read the printed per-model table or `test_ens3_breakdown.csv`. Rows `seed_42/43/44` give the single-model test scores (I-3). Subsets `no_exact_duplicates` and `no_near_duplicates` give the duplicate-free scores (I-2).
 
 ### Comparison runs (I-1)
 
@@ -73,5 +106,7 @@ Set `EXPERIMENT` to each remaining preset. Keep `TRAIN_SEEDS = (42, 43, 44)` and
 | `effb0_ddamfn_bsd` | on | off | What BSD adds on its own |
 | `effb0_ddamfn_eac` | off | on | What EAC adds on its own |
 | `effb0_sym_ddamfn_eac` | on | on | Done: 69.87% ± 0.22 validation |
+
+Each preset is one Save & Run All. Read `multi_seed_summary.csv` in its output folder, mainly `single_acc` and `single_macro_f1` (mean and std over the 3 seeds), and put the 4 presets side by side. BSD earns its place if `bsd` beats `base` and the full model beats `eac` by more than about 2 std.
 
 That is 9 runs. At the logged ~94 s per epoch and ~25 to 29 epochs, each takes up to 40 to 45 minutes, about 6 to 7 GPU hours in total. Presets without EAC should be faster because EAC runs two views per image. All presets share the same split fingerprint, so their `multi_seed_summary.csv` mean ± std values compare directly on validation.
