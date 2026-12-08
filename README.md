@@ -10,10 +10,15 @@ khoảng `3,70M` tham số mỗi model.
 |---|---|
 | Validation, trung bình 1 seed (3 seeds) | `69,87% ± 0,22` accuracy |
 | Test, ensemble 3 seeds (`7.178` ảnh) | `72,21%` accuracy · `70,80%` macro-F1 · ECE `0,041` |
+| Test, chạy lại: ensemble 3 seeds / trung bình 1 model | `72,61%` / `70,95%` accuracy |
+| Test, chạy lại, bỏ `493` ảnh trùng train | `70,89%` / `69,26%` accuracy |
+
+Thí nghiệm đối chứng trên validation: **EAC** tăng `0,9`-`1,4` điểm accuracy, còn
+**BSD** chưa cho thấy cải thiện đo được. Chi tiết ở
+[tổng hợp kết quả](docs/results-sym-ddamfn-eac.md).
 
 `493` ảnh test trùng pixel với ảnh train (đặc điểm có sẵn của FER2013), nên điểm
-test có thể bị đẩy lên; xem [README của notebook](notebooks/sym-ddamfn-eac/README.md)
-cho phân tích và cận dưới. Ứng dụng webcam/ảnh trong `main.py` và `src/fer/` vẫn
+test bị đẩy lên khoảng `1,7` điểm. Ứng dụng webcam/ảnh trong `main.py` và `src/fer/` vẫn
 dùng mô hình **CCT + ResNet18** đời đầu; [tài liệu kiến trúc](docs/model-architecture.md)
 mô tả mô hình đó.
 
@@ -30,7 +35,7 @@ DL/
 │   ├── cct/                   # CCT + ResNet18, bản local và Kaggle
 │   ├── custom-cnn/            # CNN tự thiết kế, bản Kaggle
 │   └── pair-correction/       # MobileNetV3, bản Kaggle và script kiểm tra
-├── docs/                      # Tài liệu kiến trúc CCT và review SymDDAMFN + EAC
+├── docs/                      # Kiến trúc CCT, review và kết quả SymDDAMFN + EAC
 ├── models/                    # Checkpoint cục bộ
 ├── outputs/                   # Kết quả và báo cáo của các run cục bộ
 ├── tests/                     # Kiểm thử inference và training

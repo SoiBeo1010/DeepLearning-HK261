@@ -82,7 +82,7 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 - **Test Accuracy:** **`72,21%`** (`5.183 / 7.178`) · **Test Macro F1:** **`70,80%`** · **Balanced Accuracy:** **`69,21%`** · **Composite:** **`71,50%`**
 - **Test NLL:** **`0,8234`** · **Test ECE (15 bins):** **`0,0410`**
 
-**Lưu ý rò rỉ train/test:** `493` ảnh test trùng pixel với ảnh trong `train/`, mô hình đã thấy chúng (kèm nhãn) khi huấn luyện nên có thể làm điểm test cao hơn thực tế. Kể cả khi giả sử cả `493` ảnh này đều đoán đúng, accuracy trên `6.685` ảnh còn lại vẫn ≥ `(5.183 − 493) / 6.685 = 70,16%`. `evaluate_final_test` nay xuất thêm `test_ens3_breakdown.csv`: điểm test của **từng seed riêng lẻ** và của ensemble, trên 3 tập con `all`, `no_exact_duplicates` (bỏ ảnh trùng `MD5`) và `no_near_duplicates` (bỏ thêm ảnh có `dHash` bằng ảnh train). Số liệu thật cần chạy lại ô test trên Kaggle với 3 checkpoint v3.
+**Lưu ý rò rỉ train/test:** `493` ảnh test trùng pixel với ảnh trong `train/`, mô hình đã thấy chúng (kèm nhãn) khi huấn luyện nên có thể làm điểm test cao hơn thực tế. Kể cả khi giả sử cả `493` ảnh này đều đoán đúng, accuracy trên `6.685` ảnh còn lại vẫn ≥ `(5.183 − 493) / 6.685 = 70,16%`. `evaluate_final_test` nay xuất thêm `test_ens3_breakdown.csv`: điểm test của **từng seed riêng lẻ** và của ensemble, trên 3 tập con `all`, `no_exact_duplicates` (bỏ ảnh trùng `MD5`) và `no_near_duplicates` (bỏ thêm ảnh có `dHash` bằng ảnh train). Khi huấn luyện lại 3 seeds, ensemble đạt `72,61%` trên toàn bộ test và `70,89%` khi bỏ `493` ảnh trùng; trung bình 1 model là `70,95%` và `69,26%`. Xem [tổng hợp kết quả](../../docs/results-sym-ddamfn-eac.md), gồm cả bảng đối chứng BSD/EAC.
 
 | Lớp cảm xúc | Support | Precision | Recall | F1-score |
 |---|---:|---:|---:|---:|

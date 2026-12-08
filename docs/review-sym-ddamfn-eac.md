@@ -1,6 +1,8 @@
 # Review: SymDDAMFN + EAC v3
 
-Reviewed on 2026-12-03, against `0c07641` (the v3 3-seed test result). This document lists what the current results do and do not show yet, what this branch changes, and the runs still needed before the report.
+Reviewed on 2026-12-03, against `0c07641` (the v3 3-seed test result). This document lists what the current results do and do not show yet, what this branch changes, and the runs needed before the report.
+
+**Update, 2026-12-08:** the runs are done and I-1, I-2 and I-3 are answered in the [results](results-sym-ddamfn-eac.md). The rest of this document is the review as written before them; only the status column below is updated.
 
 ## Where the model stands
 
@@ -18,9 +20,9 @@ The model is EfficientNet-B0 (ImageNet-pretrained, 160 px) + BSD (the team's sym
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| I-1 | Critical | Of the 4 comparison presets, only the full model has been trained, so nothing yet shows that BSD or EAC improves the score | Needs 9 Kaggle runs, see below |
-| I-2 | High | 493 of 7,178 test images (6.87%) are exact pixel copies of training images, so the test score is inflated by an unknown amount | Code on this branch, needs one Kaggle rerun |
-| I-3 | High | The only test score is from the 3-seed ensemble, while other model families report single models, so the comparison is unequal | Code on this branch, needs the same rerun |
+| I-1 | Critical | Of the 4 comparison presets, only the full model has been trained, so nothing yet shows that BSD or EAC improves the score | Done: EAC helps, BSD shows no measurable benefit |
+| I-2 | High | 493 of 7,178 test images (6.87%) are exact pixel copies of training images, so the test score is inflated by an unknown amount | Done: about 1.7 points of inflation |
+| I-3 | High | The only test score is from the 3-seed ensemble, while other model families report single models, so the comparison is unequal | Done: a single model scores 70.95% on test |
 | I-4 | Medium | BSD's novelty has not been checked against earlier work on facial symmetry | Not started |
 | I-5 | Low | The top-level README still described CCT + ResNet18 as the project model | Done on this branch |
 
