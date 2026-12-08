@@ -1,0 +1,511 @@
+% This is a Springer LNCS manuscript for CO3133 - Deep Learning and Applications.
+% Compile with: pdflatex -> bibtex -> pdflatex -> pdflatex (or directly on Overleaf
+% using the official Springer LNCS template without altering margins or font sizes).
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{cite}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\renewcommand\UrlFont{\color{blue}\rmfamily}
+
+\begin{document}
+
+\title{Compact Facial Expression Recognition under Label Noise and Dataset Leakage: Evaluating Bilateral Symmetry, Bounded Attention, and Erasing Consistency}
+\titlerunning{Compact FER under Label Noise and Dataset Leakage}
+
+% TODO: Update author names, student IDs, and emails as needed before final submission.
+\author{Giang Huy Tuan\inst{1} \and Than Trong Minh Van\inst{1}}
+\authorrunning{G. H. Tuan and T. T. M. Van}
+\institute{Faculty of Computer Science and Engineering,\\
+Ho Chi Minh City University of Technology (HCMUT), VNU-HCM,\\
+Ho Chi Minh City, Vietnam\\
+\email{\{gtuan87, thantrongminhvan\}@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Facial Expression Recognition (FER) in the wild remains challenging due to low image resolution, severe class imbalance, annotation ambiguity, and the compute constraints of real-time deployment. Furthermore, standard FER2013 benchmarks rarely account for duplicate leakage between training, validation, and test splits, obscuring true generalization. In this work, we investigate \textbf{SymDDAMFN+EAC v3}, a compact 3.70M-parameter architecture combining a high-resolution ImageNet-pretrained EfficientNet-B0 backbone ($160\times 160$ input, $10\times 10$ spatial grid) with three task-specific mechanisms: (i)~a zero-initialized \textit{Bilateral Symmetry Decomposition} (BSD) module that splits feature maps into symmetric and asymmetric components, (ii)~a \textit{Bounded Dual-Direction Coordinate Attention} (DDAN) head regularized by zero-mean Pearson spatial decorrelation, and (iii)~\textit{Erasing Attention Consistency} (EAC) over exact Class Activation Maps (CAM) with synchronized MixUp. We establish a leakage-controlled evaluation protocol using pixel MD5 deduplication, perceptual dHash grouped validation splitting, and an explicit duplicate-free test breakdown across three random seeds. Controlled $2\times 2$ factorial ablations on clean validation ($n=2{,}738$) reveal two decisive findings: \textbf{EAC} consistently improves single-model accuracy by $+0.93$ to $+1.42$ percentage points across all six seed pairs while reducing Expected Calibration Error (ECE) from $0.098$ to $0.066$, whereas \textbf{BSD} shows no measurable benefit ($+0.06$ pp without EAC; $-0.44$ pp with EAC), which qualitative diagnostics link to unaligned head poses and image artifacts in FER2013. On our leakage-controlled protocol ($24{,}696$ deduplicated train / $7{,}178$ combined test), the controlled retrained full model achieves $70.95\% \pm 0.31\%$ single-model accuracy and $72.61\%$ ($71.64\%$ Macro-F1, ECE $0.050$) as a 3-seed ensemble ($11.09$M total parameters, still smaller than a single ResNet-18), dropping by $\approx 1.7$ pp to $69.26\%$ and $70.89\%$ after removing $493$ exact train--test pixel duplicates ($6.87\%$). To enable direct literature comparison, we additionally evaluate the identical architecture under the official FER2013 benchmark protocol ($28{,}709$ Training / $3{,}589$ PublicTest validation / $3{,}589$ PrivateTest): a single $3.70$M model attains $72.93\% \pm 0.48\%$ (single-view) and $73.44\% \pm 0.11\%$ (10-crop TTA)---surpassing Tuned VGGNet ($73.28\%$) and prior compact CNNs---while the $11.09$M 3-seed ensemble reaches $73.64\%$ (single-view) and $74.17\%$ (10-crop TTA, $73.38\%$ Macro-F1, ECE $0.035$), with duplicate auditing revealing $288$ exact pixel copies ($8.02\%$) that inflate PrivateTest scores by $\approx 1.8$ pp ($71.65\%$ single / $72.37\%$ ensemble duplicate-free).
+
+\keywords{Facial Expression Recognition \and FER2013 \and Erasing Attention Consistency \and Bilateral Symmetry \and Model Calibration \and Data Leakage.}
+\end{abstract}
+
+% ==============================================================================
+\section{Introduction and Contributions}
+\label{sec:intro}
+% ==============================================================================
+
+Facial Expression Recognition (FER) aims to map a cropped facial image into discrete affective states---specifically the seven universal categories \texttt{angry}, \texttt{disgust}, \texttt{fear}, \texttt{happy}, \texttt{neutral}, \texttt{sad}, and \texttt{surprise}---supporting applications in human--computer interaction, driver fatigue and stress monitoring, e-learning engagement analysis, and assistive healthcare. In practical deployments, FER models must run with low memory and latency while remaining robust to real-world noise.
+
+Despite rapid progress in computer vision, the widely used FER2013 benchmark~\cite{goodfellow2015challenges} presents four intertwined obstacles that make naive fine-tuning unreliable:
+\begin{enumerate}
+    \item \textbf{Severe annotation noise and inter-class ambiguity:} Web-scraped $48\times 48$ grayscale images suffer from subjective labeling (human accuracy is estimated at $65\pm 5\%$~\cite{goodfellow2015challenges}) and subtle overlaps among \texttt{fear}, \texttt{sad}, \texttt{angry}, and \texttt{neutral}~\cite{barsoum2016training}.
+    \item \textbf{Extreme class imbalance:} Minority expressions such as \texttt{disgust} account for less than $1.5\%$ of all samples ($\approx 18.8\times$ fewer images than \texttt{happy}), meaning overall accuracy alone can mask severe minority-class failure.
+    \item \textbf{Parameter--accuracy trade-offs:} High-scoring FER2013 models often rely on heavy backbones (e.g., ResMaskingNet~\cite{pham2021resmasking} at $142.9$M parameters) or large multi-model ensembles that exceed edge budgets.
+    \item \textbf{Undocumented dataset leakage:} FER2013 contains both intra-train duplicates (including conflicting labels) and exact pixel copies shared between the official \texttt{train/} and \texttt{test/} splits. Without auditing both, validation tuning and test scores become artificially inflated.
+\end{enumerate}
+
+To investigate lightweight, noise-robust FER under a rigorous evaluation protocol, we study \textbf{SymDDAMFN+EAC v3}, which adapts the Dual-Direction Attention Mixed Feature Network (DDAMFN)~\cite{zhang2023ddamfn} and Erasing Attention Consistency (EAC)~\cite{zhang2022eac} onto a compact, high-resolution EfficientNet-B0 backbone ($3.70$M parameters per seed) augmented with a Bilateral Symmetry Decomposition (BSD) block. Rather than assuming every architectural addition helps, we formulate three concrete research questions and pre-specified testable hypotheses:
+\begin{itemize}
+    \item \textbf{RQ1 (Consistency under Label Noise):} Does enforcing flip-equivariant Exact CAM consistency via EAC improve single-model generalization and probability calibration under identical data splits and training budgets? \textit{Hypothesis H1:} EAC increases validation accuracy and Macro-F1 while lowering Negative Log-Likelihood (NLL) and Expected Calibration Error (ECE) over the base model.
+    \item \textbf{RQ2 (Bilateral Facial Symmetry):} Does explicitly decomposing intermediate features into symmetric and asymmetric components (BSD) improve recognition, particularly for asymmetric expressions such as \texttt{disgust}? \textit{Hypothesis H2:} BSD earns its complexity only if it beats its non-BSD counterpart (both with and without EAC) by more than $2$ standard deviations across seeds.
+    \item \textbf{RQ3 (Compact Ensembling and Leakage Impact):} Can a 3-seed ensemble under a single-ResNet-18 parameter budget ($<11.2$M) match heavy baselines, and how much do inherent FER2013 train--test duplicates inflate reported test scores?
+\end{itemize}
+
+\paragraph{Contributions.} Clearly distinguishing reused components from our modifications, this paper makes four contributions:
+\begin{enumerate}
+    \item \textbf{Compact High-Resolution SymDDAMFN+EAC Architecture:} We adapt ImageNet-pretrained EfficientNet-B0~\cite{tan2019efficientnet} by setting stage-6 stride to $1$ and pruning the final $1280$-channel head to preserve a $10\times 10$ spatial feature grid at $160\times 160$ input ($3.70$M parameters), enabling Exact CAM~\cite{zhou2016cam} computation directly compatible with EAC~\cite{zhang2022eac} without test-time overhead.
+    \item \textbf{Architectural Refinements and BSD Investigation:} We design the zero-initialized, flip-equivariant BSD residual module ($+66.6$k parameters) and resolve spatial head-collapse observed in earlier prototypes by formulating a \textit{Bounded DDAN} head with zero-mean Pearson spatial decorrelation.
+    \item \textbf{Controlled $2\times 2$ Multi-Seed Ablation with Honest Negative Reporting:} Across three seeds on an identical, deduplicated validation split ($n=2{,}738$), we isolate the individual and combined effects of BSD and EAC, confirming strong gains from EAC ($+0.93$ to $+1.42$ pp) while honestly documenting that BSD provides no measurable benefit and that CutMix conflicts with flip-based consistency.
+    \item \textbf{Dual-Protocol Evaluation and Leakage Audit:} We establish (a)~a strict leakage-controlled split ($24{,}696$ deduplicated train / $2{,}738$ dHash-grouped val / $7{,}178$ combined test) identifying $1{,}275$ intra-train duplicate/conflicting entries and $493$ exact train--test duplicates ($6.87\%$), and (b)~a literature-matched official FER2013 benchmark evaluation ($28{,}709$ train / $3{,}589$ PublicTest val / $3{,}589$ PrivateTest test, single-view and 10-crop TTA) exposing $288$ exact duplicates ($8.02\%$) and quantifying a $1.7$--$1.8$ pp inflation across both protocols.
+\end{enumerate}
+
+% ==============================================================================
+\section{Related Work}
+\label{sec:related}
+% ==============================================================================
+
+\paragraph{FER2013 and Compact Architectures.}
+FER2013 was introduced at the ICML 2013 Representation Learning Challenge~\cite{goodfellow2015challenges} and remains a standard testbed for low-resolution grayscale emotion recognition. Barsoum et al.~\cite{barsoum2016training} re-annotated FER2013 with ten crowdsourced raters (FERPlus), demonstrating substantial label noise in the original single-label annotations. On the original FER2013 labels, early competition-winning CNNs replaced softmax with linear L2-SVMs ($71.2\%$~\cite{tang2013svm}), followed by deep CNN ensembles ($75.2\%$~\cite{pramerdorfer2016fer}) and local deep-plus-handcrafted learning ($75.42\%$~\cite{georgescu2019local}). Recent high-performing single models include finely tuned VGGNet ($73.28\%$~\cite{khaireddin2021fer}), Residual Masking Network (ResMaskingNet, $74.14\%$ single model at $142.9$M parameters and $76.82\%$ as a 6-model ensemble~\cite{pham2021resmasking}), and Local Multi-Head Channel Self-Attention (LHC-Net, $74.42\%$ at $32.4$M parameters~\cite{pecoraro2022lhcnet}). At the lightweight extreme, compact models such as mini-Xception ($66.0\%$~\cite{arriaga2017minixception}) and Deep-Emotion ($70.02\%$~\cite{minaee2021deepemotion}) trade accuracy for edge efficiency. Bridging both regimes, Zhang et al.~\cite{zhang2023ddamfn} proposed DDAMFN, pairing a lightweight MixedFeatureNet backbone built from MixConv kernels~\cite{tan2019mixconv} with a multi-head Dual-Direction Attention Network (DDAN) inspired by Coordinate Attention~\cite{hou2021coordinate} and an attention diversity loss. Our work retains DDAN's lightweight design philosophy while adapting EfficientNet-B0~\cite{tan2019efficientnet} for rapid ImageNet transfer on FER2013 and implementing the MixedFeatureNet family in the same codebase for extensibility.
+
+\paragraph{Noisy-Label Learning and Attention Consistency.}
+Because noisy labels cause deep networks to memorize spurious local cues, several FER methods down-weight or relabel uncertain samples, including Self-Cure Network (SCN)~\cite{wang2020suppressing} and Relative Uncertainty Learning (RUL)~\cite{zhang2021rul}. Alternatively, Zhang et al.~\cite{zhang2022eac} proposed Erasing Attention Consistency (EAC), observing that networks memorize wrong labels via partial, non-holistic features. By applying Random Erasing~\cite{zhong2020erasing} and minimizing Mean Squared Error (MSE) between Class Activation Maps (CAM)~\cite{zhou2016cam} of an image and its horizontally flipped counterpart, EAC exploits facial flip semantics to learn from all training samples without discarding hard examples. We combine EAC with synchronized MixUp~\cite{zhang2018mixup} and evaluate how it interacts with CutMix~\cite{yun2019cutmix}, attention heads, and probability calibration~\cite{guo2017calibration}.
+
+\paragraph{Facial Symmetry and Asymmetry in FER.}
+Exploiting bilateral facial structure has a long history in expression analysis. Mitra and Liu~\cite{mitra2004local} demonstrated that local facial asymmetry features extracted from frontalized faces carry discriminative cues for expression classification. In deep learning, Baddar and Ro~\cite{baddar2016bilateral} proposed bilateral hemiface feature learning to handle pose variation and self-occlusion by processing left and right hemifaces explicitly. Prior symmetry-aware methods generally rely on landmark detection, face alignment, or explicit hemiface cropping prior to feature extraction. In contrast, our BSD module explores whether a lightweight, alignment-free, differentiable decomposition of mid- and deep-level CNN feature maps into $F_{\text{sym}}$ and $|F_{\text{asym}}|$ can improve FER2013 accuracy directly on unaligned $48\times 48$ web crops. Critically, our controlled experiments test this assumption empirically rather than taking its utility for granted.
+
+% ==============================================================================
+\section{Proposed Method: SymDDAMFN+EAC v3}
+\label{sec:method}
+% ==============================================================================
+
+Figure~\ref{fig:arch} illustrates the overall pipeline of \textbf{SymDDAMFN+EAC v3}. Given a normalized grayscale facial image $X \in \mathbb{R}^{3\times 160\times 160}$, features pass through an early EfficientNet-B0 trunk, an optional mid-level BSD block, a high-resolution deep trunk, an optional deep BSD block, and a Bounded DDAN module before branching into a Multi-Sample Dropout linear classifier and an Exact CAM head used exclusively during EAC training.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1_architecture.pdf}
+    \caption{Overview of \textbf{SymDDAMFN+EAC v3}. During training, synchronized MixUp ($p=0.30$, no CutMix) is followed by two independently erased views ($X_1$ and horizontally flipped $X_2$) passed jointly as a $2B$ batch through shared weights and BatchNorm. At inference, the EAC branch is removed, incurring zero extra parameters or latency.}
+    \label{fig:arch}
+\end{figure}
+
+\subsection{High-Resolution EfficientNet-B0 Backbone}
+Standard EfficientNet-B0~\cite{tan2019efficientnet} downsamples by $32\times$ and expands to $1280$ channels, collapsing a $160\times 160$ input to a coarse $5\times 5$ grid while concentrating over $400$k parameters in the final $1\times 1$ expansion layer. For facial expressions, fine spatial granularity around eyebrows, eyes, nose wrinkles, and mouth corners is essential---especially when computing spatial CAM consistency. We therefore modify torchvision's ImageNet-pretrained EfficientNet-B0 in two ways: (1)~we change the stride of the first block in stage~6 (\texttt{features[6][0]}) from $(2, 2)$ to $(1, 1)$, and (2)~we truncate the final $1280$-channel convolution (\texttt{features[8]}), taking the $320$-channel output of \texttt{features[7]}. Thus:
+\begin{itemize}
+    \item \textbf{Early stage} (\texttt{features[:6]}): outputs $F_{\text{mid}} \in \mathbb{R}^{112\times 10\times 10}$ (stride $16$).
+    \item \textbf{Deep stage} (\texttt{features[6:8]}): preserves resolution, outputting $F_{\text{deep}} \in \mathbb{R}^{320\times 10\times 10}$.
+\end{itemize}
+This yields a $10\times 10$ spatial grid ($100$ locations vs.\ $25$) with only $3.60$M backbone+classifier parameters. Table~\ref{tab:params} summarizes parameter counts across all four ablation presets (and notes the alternative from-scratch MixedFeatureNet preset family provided in the codebase).
+
+\begin{table}[t]
+\centering
+\caption{Model variants and parameter breakdown. All primary experiments use ImageNet-pretrained EfficientNet-B0 at $160\times 160$ ($10\times 10$ CAM grid). BSD adds $+66{,}608$ parameters ($+1.84\%$); EAC adds $0$ parameters at inference. The $1.73$M MixedFeatureNet family is also implemented and unit-tested in the repository.}
+\label{tab:params}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccrr@{}}
+\toprule
+Preset & Backbone & Input Size & BSD & EAC & Params/Model & 3-Seed Ens. \\
+\midrule
+\texttt{effb0\_ddamfn\_base}    & EffB0-HiRes & $160\times 160$ & Off & Off & 3,629,701 & 10,889,103 \\
+\texttt{effb0\_ddamfn\_bsd}     & EffB0-HiRes & $160\times 160$ & On  & Off & 3,696,309 & 11,088,927 \\
+\texttt{effb0\_ddamfn\_eac}     & EffB0-HiRes & $160\times 160$ & Off & On  & 3,629,701 & 10,889,103 \\
+\texttt{effb0\_sym\_ddamfn\_eac}& EffB0-HiRes & $160\times 160$ & On  & On  & 3,696,309 & 11,088,927 \\
+\midrule
+\texttt{mfn\_sym\_ddamfn\_eac}* & MixedFeatNet& $112\times 112$ & On  & On  & 1,725,697 & 5,177,091 \\
+\bottomrule
+\end{tabular}}
+
+\vspace{2pt}
+{\raggedright\scriptsize *Implemented and CPU-verified in the codebase; GPU ablation focuses on the EffB0 family.\par}
+\end{table}
+
+\subsection{Bilateral Symmetry Decomposition (BSD)}
+Human facial anatomy is approximately bilaterally symmetric across the vertical midline, whereas expressions combine symmetric activations (e.g., wide eyes in \texttt{surprise}, bilateral smiles in \texttt{happy}) with localized asymmetries (e.g., unilateral upper-lip raise or sneer in \texttt{disgust}). To expose both signals explicitly without landmark detectors, BSD decomposes any feature map $F \in \mathbb{R}^{C\times H\times W}$ using horizontal reflection $\operatorname{Flip}_W(\cdot)$ along the width axis:
+\begin{equation}
+    F_{\text{sym}} = \frac{1}{2}\bigl(F + \operatorname{Flip}_W(F)\bigr), \qquad
+    F_{\text{asym}} = \frac{1}{2}\sqrt{\bigl(F - \operatorname{Flip}_W(F)\bigr)^2 + \epsilon},
+    \label{eq:bsd_decomp}
+\end{equation}
+where $\epsilon = 10^{-6}$ guarantees smooth gradients near zero. Each component passes through an independent $1\times 1$ bottleneck projection $\operatorname{Proj}_s, \operatorname{Proj}_a$ ($\text{Conv}_{1\times 1}\!\to\!\text{BN}\!\to\!\text{SiLU}\!\to\!\text{Conv}_{1\times 1}\!\to\!\text{BN}$, with channel reduction $r=4$ at $F_{\text{mid}}$ and $r=8$ at $F_{\text{deep}}$) and is fused residually via learnable per-channel scales $\gamma_{\text{sym}}, \gamma_{\text{asym}} \in \mathbb{R}^{1\times C\times 1\times 1}$:
+\begin{equation}
+    \operatorname{BSD}(F) = F + \gamma_{\text{sym}} \odot \operatorname{Proj}_s(F_{\text{sym}}) + \gamma_{\text{asym}} \odot \operatorname{Proj}_a(F_{\text{asym}}).
+    \label{eq:bsd_fuse}
+\end{equation}
+
+Two structural properties govern the decomposition in~\eqref{eq:bsd_decomp}--\eqref{eq:bsd_fuse}:
+\begin{enumerate}
+    \item \textbf{Zero-initialized preservation:} Setting $\gamma_{\text{sym}} = \gamma_{\text{asym}} = \mathbf{0}$ at initialization ensures $\operatorname{BSD}(F) = F$ at step~$0$, preventing random projection noise from corrupting ImageNet-pretrained representations while retaining nonzero gradients immediately. Both $\gamma$ vectors are excluded from weight decay.
+    \item \textbf{Exact flip-equivariance:} Because $F_{\text{sym}}$ and $F_{\text{asym}}$ are even functions under $\operatorname{Flip}_W$ and all convolutions in $\operatorname{Proj}_{s,a}$ are point-wise ($1\times 1$), $\operatorname{BSD}(\operatorname{Flip}_W(F)) = \operatorname{Flip}_W(\operatorname{BSD}(F))$ holds identically, preserving theoretical compatibility with EAC flip consistency.
+\end{enumerate}
+
+\subsection{Bounded DDAN and Zero-Mean Pearson Decorrelation}
+In early prototypes (v1/v2), normalizing spatial attention via $\operatorname{softmax}_{H\times W}(\cdot)\cdot (HW)$ allowed unconstrained peak amplification up to $100\times$ on a $10\times 10$ map, causing the second attention head to collapse onto the bottom image border. In v3, we return to \textit{Bounded Coordinate Attention}~\cite{hou2021coordinate,zhang2023ddamfn}: for each of $M=2$ heads, horizontal and vertical average pooling produce $x_h \in \mathbb{R}^{C\times H\times 1}$ and $x_w \in \mathbb{R}^{C\times 1\times W}$, concatenated and transformed via a shared bottleneck ($\text{Conv}_{1\times 1}\!\to\!\text{BN}\!\to\!\text{Hardswish}$, reduction $32$, minimum $16$ channels), then split into directional gates $A_h = \sigma(\text{Conv}_h(y_h))$ and $A_w = \sigma(\text{Conv}_w(y_w))$. Each head computes a smoothly bounded map $M_k = A_h \odot A_w \in (0, 1)^{C\times H\times W}$ and attended feature $Y_k = F \odot M_k$. Heads are combined using softmax-normalized learnable weights $w = \operatorname{softmax}(l) \in \Delta^{M-1}$ and blended residually with $\alpha = 0.50$:
+\begin{equation}
+    F_{\text{att}} = (1 - \alpha)\,F + \alpha \sum_{k=1}^{M} w_k\, Y_k.
+    \label{eq:ddan_fuse}
+\end{equation}
+
+To encourage complementary focus across heads in~\eqref{eq:ddan_fuse} without pushing maps to degenerate image edges, we average each head's attention across channels to obtain spatial maps $S_k \in \mathbb{R}^{H\times W}$, flatten them to $s_k \in \mathbb{R}^{HW}$, subtract their spatial mean $\tilde{s}_k = s_k - \bar{s}_k$, and compute the regularized Pearson correlation $\rho_{ij} = \langle \tilde{s}_i, \tilde{s}_j \rangle / (\sqrt{\|\tilde{s}_i\|_2^2 + 10^{-4}}\sqrt{\|\tilde{s}_j\|_2^2 + 10^{-4}})$. We then apply a soft-margin squared-correlation penalty ($m = 0.05$) as defined in~\eqref{eq:att_loss}:
+\begin{equation}
+    \mathcal{L}_{\text{att}} = \frac{1}{M(M-1)} \sum_{i \neq j} \max\bigl(0,\, \rho_{ij}^2 - m\bigr).
+    \label{eq:att_loss}
+\end{equation}
+
+\subsection{Exact CAM, Multi-Sample Dropout, and EAC Training Objective}
+Following~\cite{zhou2016cam,zhang2022eac}, classification uses Global Average Pooling (GAP) followed by a linear head $W_{\text{cls}} \in \mathbb{R}^{7\times C}$ and bias $b \in \mathbb{R}^7$. During training, we apply 5-branch Multi-Sample Dropout ($p=0.30$)~\cite{inoue2019msd} and average the resulting logits; at evaluation, dropout is disabled (single pass, zero extra parameters or latency). Because GAP and the linear projection commute, Exact CAM is obtained in one $1\times 1$ convolution:
+\begin{equation}
+    \operatorname{CAM}(X) = \operatorname{Conv}_{1\times 1}(F_{\text{att}}, W_{\text{cls}}) \in \mathbb{R}^{7\times H\times W}, \quad
+    \frac{1}{HW}\sum_{h,w}\operatorname{CAM}(X)_{:,h,w} + b = \operatorname{logits}(X).
+    \label{eq:exact_cam}
+\end{equation}
+Identity~\eqref{eq:exact_cam} is verified to numerical precision in our automated test suite (\texttt{verify\_\allowbreak notebook.py}).
+
+When EAC is active, we first apply \textit{synchronized MixUp}~\cite{zhang2018mixup} ($p=0.30, \alpha=0.30$, CutMix explicitly disabled with \texttt{cutmix\_share}$=0.0$) to obtain $(X_{\text{mix}}, y_a, y_b, \lambda)$, ensuring both branches share identical mixed semantic targets and spatial symmetry. We then generate two independently randomly erased views~\cite{zhong2020erasing} ($p=0.35$, area scale $[0.04, 0.20]$):
+\begin{equation}
+    X_1 = \operatorname{Erase}_1(X_{\text{mix}}), \qquad X_2 = \operatorname{Erase}_2\bigl(\operatorname{Flip}_W(X_{\text{mix}})\bigr),
+\end{equation}
+concatenate $[X_1; X_2]$ into a single batch of size $2B$ for shared BatchNorm statistics, and minimize:
+\begin{equation}
+    \mathcal{L} = \frac{1}{2}\bigl(\mathcal{L}_{\text{CE}}(X_1) + \mathcal{L}_{\text{CE}}(X_2)\bigr) + \lambda_{\text{att}}\,\mathcal{L}_{\text{att}} + \lambda_{\text{EAC}}(t)\,\mathcal{L}_{\text{EAC}},
+    \label{eq:total_loss}
+\end{equation}
+where in~\eqref{eq:total_loss}, $\mathcal{L}_{\text{CE}}$ is label-smoothed cross-entropy ($\varepsilon=0.05$)~\cite{szegedy2016rethinking} mixed by $\lambda$, $\lambda_{\text{att}}=0.02$, $\mathcal{L}_{\text{EAC}} = \operatorname{MSE}\bigl(\operatorname{CAM}(X_1),\, \operatorname{Flip}_W(\operatorname{CAM}(X_2))\bigr)$, and $\lambda_{\text{EAC}}(t) = 0.15\cdot \min(1, t/3)$ warms up linearly over the first $3$ epochs so the backbone learns basic class boundaries before spatial consistency is enforced.
+
+\subsection{Multi-Seed Logit Ensembling}
+Following the Deep Ensembles paradigm~\cite{lakshminarayanan2017simple}, we train three independent seeds $\{42, 43, 44\}$ on the exact same train/validation partition to quantify run-to-run variability and reduce variance on scarce classes (\texttt{disgust}), averaging unnormalized logits at inference: $\hat{z}_{\text{ens}} = \frac{1}{3}\sum_{s=1}^{3} \hat{z}^{(s)}$. In terms of parameter storage, a 3-seed ensemble of SymDDAMFN ($3\times 3.70\text{M} = 11.09\text{M}$ parameters) remains slightly smaller than a single ResNet-18~\cite{he2016resnet} ($11.22\text{M}$); however, it incurs $3\times$ training compute and $3\times$ sequential forward passes at inference. We therefore always report single-model mean$\pm$std and 3-seed ensemble metrics separately to preserve fair comparisons.
+
+% ==============================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+% ==============================================================================
+
+\subsection{Dataset Audit and Leakage Prevention}
+We evaluate on \textbf{FER2013}~\cite{goodfellow2015challenges} via the standard Kaggle distribution (\texttt{msambare/fer2013}, public research use), consisting of $35{,}887$ grayscale $48\times 48$ facial crops collected via automated Google Image Search across $7$ emotions: $28{,}709$ images in \texttt{train/} and $7{,}178$ images in \texttt{test/} (combining original PublicTest and PrivateTest splits). Visual inspection of the dataset confirms non-trivial artifacts including off-center crops, $3/4$ head rotations, watermarks (visible in Fig.~\ref{fig:qualitative}, row~2), low contrast, non-frontal occlusions, and demographic skew typical of 2013 web queries.
+
+\paragraph{Intra-Train Deduplication and Grouped Splitting.}
+Computing exact pixel MD5 hashes across the $28{,}709$ raw training images reveals $1{,}168$ same-label exact duplicates (reduced to one copy each) and $107$ conflicting-label exact duplicates (identical pixel arrays assigned contradictory emotions---removed entirely to avoid contradictory gradients). The remaining $27{,}434$ unique images are grouped by 64-bit perceptual difference hash (\texttt{dHash}, $9\times 8$ bilinear resize) into $27{,}323$ near-duplicate groups and split $90/10$ via \texttt{Stratified\allowbreak Group\allowbreak KFold} ($10$ folds, fold~$0$, \texttt{split\_seed}$=42$). This produces $24{,}696$ training and $2{,}738$ validation images with zero exact or dHash-identical images crossing between train and validation, locked by a SHA-256 manifest fingerprint (\texttt{b29031b0e5...}) shared across every model run. Table~\ref{tab:dataset} details the resulting class distribution, highlighting the $18.8{:}1$ imbalance between \texttt{happy} and \texttt{disgust}.
+
+\begin{table}[t]
+\centering
+\caption{FER2013 class distribution after exact MD5 deduplication and dHash-grouped $90/10$ train/validation splitting (\texttt{split\_fingerprint = b29031b0e5...}). Raw \texttt{train/} had $28{,}709$ images ($1{,}168$ same-label duplicates and $107$ conflicting-label duplicates removed).}
+\label{tab:dataset}
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Emotion & Train ($n$) & Train (\%) & Val ($n$) & Val (\%) & Test ($n$) & Test (\%) \\
+\midrule
+Angry    & 3,422 & 13.86 & 411 & 15.01 & 958   & 13.35 \\
+Disgust  &   339 &  1.37 &  40 &  1.46 & 111   &  1.55 \\
+Fear     & 3,512 & 14.22 & 373 & 13.62 & 1,024 & 14.27 \\
+Happy    & 6,372 & 25.80 & 713 & 26.04 & 1,774 & 24.71 \\
+Neutral  & 4,374 & 17.71 & 493 & 18.01 & 1,233 & 17.18 \\
+Sad      & 4,269 & 17.29 & 447 & 16.33 & 1,247 & 17.37 \\
+Surprise & 2,408 &  9.75 & 261 &  9.53 & 831   & 11.58 \\
+\midrule
+\textbf{Total} & \textbf{24,696} & \textbf{100.00} & \textbf{2,738} & \textbf{100.00} & \textbf{7,178} & \textbf{100.00} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Dual Evaluation Protocols and Train--Test Overlap Audit.}
+To satisfy both leak-free internal model selection and apples-to-apples comparison with published FER2013 papers, we run two strictly separated evaluation protocols (never mixed in one table):
+\begin{itemize}
+    \item \textbf{Protocol A (Leakage-Controlled Split, \texttt{b29031b0e5...}):} Uses the $24{,}696$ deduplicated training images and $2{,}738$ dHash-grouped validation images for all $2\times 2$ ablations, then audits the combined $7{,}178$-image \texttt{test/} split. Against this $24{,}696$-image training set, \texttt{test/} contains \textbf{$493$ exact MD5 pixel duplicates ($6.87\%$)} and $45$ additional dHash matches ($538/7{,}178 = 7.50\%$ combined).
+    \item \textbf{Protocol B (Official FER2013 Benchmark Split, \texttt{e6928d99ca...}):} Matches prior literature~\cite{tang2013svm,pramerdorfer2016fer,khaireddin2021fer,pham2021resmasking,pecoraro2022lhcnet} by training on all $28{,}709$ raw \texttt{Training} images (including all $436$ \texttt{disgust} images), selecting checkpoints on \texttt{PublicTest} ($3{,}589$ images), and evaluating strictly once on \texttt{PrivateTest} ($3{,}589$ images) under both single-view ($1\times$) and standard 10-crop TTA ($180\times 180 \to \text{TenCrop}(160)$, $10\times$ views). Auditing \texttt{PrivateTest} against all $28{,}709$ training images reveals \textbf{$288$ exact MD5 pixel duplicates ($8.02\%$)} and $26$ additional dHash matches ($314/3{,}589 = 8.75\%$ combined).
+\end{itemize}
+Under both protocols, test splits are strictly held out during all tuning, and every checkpoint is scored on \texttt{all}, \texttt{no\_\allowbreak exact\_\allowbreak duplicates}, and \texttt{no\_\allowbreak near\_\allowbreak duplicates} subsets.
+
+\subsection{Preprocessing, Training Protocol, and Experiment Matrix}
+\paragraph{Preprocessing.}
+Images are decoded once into a 1-channel \texttt{uint8} grayscale RAM/disk cache ($15.8$ MiB for test; $<70$ MiB for train/val). During training, stochastic augmentations are applied at native $48\times 48$ resolution before bilinear upsampling to $160\times 160$: horizontal flip ($p=0.5$), random affine ($\pm 12^\circ$ rotation, $\pm 8\%$ translation, $[0.9, 1.1]$ scale), and brightness/contrast jitter ($0.25$). Grayscale tensors are replicated to $3$ channels and normalized using fixed ImageNet statistics ($\mu=(0.485, 0.456, 0.406)$, $\sigma=(0.229, 0.224, 0.225)$); no preprocessing parameters are fitted on validation or test data. Random Erasing and MixUp operate at the GPU batch level.
+
+\paragraph{Optimization and Fairness Controls.}
+Models are trained with AdamW~\cite{loshchilov2019adamw} ($\beta=(0.9, 0.999)$, weight decay $0.03$, disabled on biases, 1D norm parameters, $\gamma_{\text{sym/asym}}$, and \texttt{head\_logits}), Layer-wise Learning Rate Decay (LLRD $=0.85$ across $4$ backbone stages; peak backbone LR $3\times 10^{-4}$, head LR $1.2\times 10^{-3}$), $3$-epoch linear warmup followed by cosine annealing to $2\%$ minimum LR over at most $35$ epochs, batch size $64$, gradient clipping ($1.0$), FP16 automatic mixed precision, and Exponential Moving Average (EMA, decay $0.998$). Checkpoints are selected solely on validation composite score ($0.5\,\text{Acc} + 0.5\,\text{Macro-F1}$) with early stopping patience $12$. To guarantee a strictly controlled $2\times 2$ ablation, \texttt{mix\_probability} was unified to $0.30$ across all four presets (overriding the repository's default $0.35$ for \texttt{base} and \texttt{bsd}) so MixUp strength never confounds EAC's effect. All runs executed on Kaggle NVIDIA Tesla T4 GPUs ($14.6$ GiB VRAM; Python 3.13.16, PyTorch 2.11.0+cu130, torchvision 0.26.0+cu130), consuming $7.44$ GPU hours of training ($7.75$ GPU hours total including evaluation) for the 12-run controlled ablation matrix. Table~\ref{tab:matrix} links each experiment to its research question.
+
+\begin{table}[t]
+\centering
+\caption{Experiment matrix linking each study condition to our research questions (RQ1--RQ3). All validation comparisons share identical split fingerprint \texttt{b29031b0e5...} and fixed MixUp $p=0.30$ in the controlled ablation.}
+\label{tab:matrix}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Experiment Group & Presets / Conditions & Seeds & Split Evaluated & Target RQ \\
+\midrule
+Controlled $2\times 2$ Ablation (Proto.\ A) & \texttt{base}, \texttt{bsd}, \texttt{eac}, \texttt{full} & 42, 43, 44 & Clean Val ($2{,}738$) & RQ1, RQ2 \\
+Combined Test Audit (Proto.\ A) & \texttt{full} (per-seed + ens.) & 42, 43, 44 & Test ($7{,}178$/$6{,}685$/$6{,}640$) & RQ3 \\
+Official Benchmark (Proto.\ B) & \texttt{full} (1-view \& 10-crop) & 42, 43, 44 & PrivateTest ($3{,}589$/$3{,}301$) & RQ3 \\
+Developmental Diagnostics & v1, v2 (CutMix), v3 init. & 42 / 3-seed & Clean Val (+ v3 init. Test) & RQ1, RQ2 \\
+Literature Context \& Efficiency & Published FER2013 methods & lit. & PrivateTest ($3{,}589$) & RQ3 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Evaluation Metrics and Their Limitations}
+We report six complementary metrics on identical evaluation code across all runs:
+\begin{itemize}
+    \item \textbf{Accuracy ($\uparrow$):} Fraction of correct predictions; standard for literature comparison, but dominated by majority classes (\texttt{happy}, \texttt{neutral}) and insensitive to \texttt{disgust} collapse.
+    \item \textbf{Macro-F1 ($\uparrow$, primary imbalance-sensitive metric):} Unweighted mean of per-class F1 scores, giving \texttt{disgust} ($1.5\%$) equal weight to \texttt{happy} ($25\%$). Its main limitation is elevated sampling variance on validation because \texttt{disgust} has only $40$ validation images ($1$ image $= 2.5\%$ recall swing).
+    \item \textbf{Balanced Accuracy ($\uparrow$) \& Composite ($\uparrow$):} Macro-averaged recall and $0.5\,(\text{Acc}+\text{Macro-F1})$; Composite prevents checkpoint selection from sacrificing overall accuracy for noisy minority swings.
+    \item \textbf{Negative Log-Likelihood (NLL, $\downarrow$) \& 15-bin ECE ($\downarrow$)~\cite{guo2017calibration}:} Measure probabilistic sharpness and confidence calibration. While ECE detects overconfidence, it depends on uniform probability binning and does not penalize incorrect class rankings.
+    \item \textbf{Efficiency:} Parameter count and forward-pass latency on Tesla T4 ($160\times 160$, averaged over $20$ runs after $3$ warmups at batch sizes $1$ and $64$).
+\end{itemize}
+
+% ==============================================================================
+\section{Results and Analysis}
+\label{sec:results}
+% ==============================================================================
+
+\subsection{Controlled $2\times 2$ Factorial Ablation (RQ1 and RQ2)}
+\label{sec:ablation}
+
+Table~\ref{tab:ablation} presents the controlled $2\times 2$ ablation on the clean $2{,}738$-image validation set across seeds $\{42, 43, 44\}$, while Table~\ref{tab:seed_deltas} isolates paired per-seed accuracy changes and Figure~\ref{fig:ablation} visualizes both accuracy and epoch-wise calibration dynamics.
+
+\begin{table}[t]
+\centering
+\caption{Controlled $2\times 2$ factorial ablation on clean validation ($n=2{,}738$, seeds $42, 43, 44$, MixUp $p=0.30$ across all presets). Single-model values report mean $\pm$ std; bold marks best per column. Time/ep is mean wall-clock seconds per epoch on Tesla T4.}
+\label{tab:ablation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcc|cccc|cc|r@{}}
+\toprule
+\multirow{2}{*}{Preset} & \multirow{2}{*}{BSD} & \multirow{2}{*}{EAC} & \multicolumn{4}{c|}{Single-Model Mean $\pm$ Std} & \multicolumn{2}{c|}{3-Seed Ens.} & \multirow{2}{*}{s/ep} \\
+\cmidrule(lr){4-7} \cmidrule(lr){8-9}
+ & & & Acc (\%) & Mac-F1 (\%) & NLL ($\downarrow$) & ECE ($\downarrow$) & Acc & F1 & \\
+\midrule
+\texttt{base} & Off & Off & $68.82\pm 0.42$ & $64.16\pm 0.96$ & $0.996\pm 0.028$ & $0.098\pm 0.006$ & 71.04 & 65.77 & 52.1 \\
+\texttt{bsd}  & On  & Off & $68.88\pm 0.29$ & $64.31\pm 0.88$ & $0.984\pm 0.029$ & $0.098\pm 0.004$ & 70.23 & 64.61 & 54.6 \\
+\texttt{eac}  & Off & On  & $\mathbf{70.25\pm 0.56}$ & $65.68\pm 0.60$ & $\mathbf{0.902\pm 0.013}$ & $\mathbf{0.066\pm 0.011}$ & \textbf{71.62} & \textbf{66.52} & 90.2 \\
+\texttt{full} & On  & On  & $69.81\pm 0.27$ & $\mathbf{65.71\pm 0.64}$ & $0.923\pm 0.034$ & $0.076\pm 0.023$ & 70.82 & 65.77 & 94.3 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Paired per-seed validation accuracy changes (percentage points) isolating the marginal contribution of EAC and BSD. EAC improves all $6/6$ seed pairs; BSD yields no consistent improvement.}
+\label{tab:seed_deltas}
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Factor Change & Seed 42 & Seed 43 & Seed 44 & Mean $\Delta$ (pp) \\
+\midrule
+Add EAC, without BSD (\texttt{eac} $-$ \texttt{base}) & $+1.68$ & $+1.02$ & $+1.57$ & $\mathbf{+1.42}$ \\
+Add EAC, with BSD (\texttt{full} $-$ \texttt{bsd})    & $+1.06$ & $+0.47$ & $+1.24$ & $\mathbf{+0.93}$ \\
+\midrule
+Add BSD, without EAC (\texttt{bsd} $-$ \texttt{base}) & $-0.18$ & $+0.18$ & $+0.18$ & $+0.06$ \\
+Add BSD, with EAC (\texttt{full} $-$ \texttt{eac})    & $-0.80$ & $-0.37$ & $-0.15$ & $-0.44$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2_ablation_curves.pdf}
+    \caption{Controlled ablation findings on clean validation ($n=2{,}738$). \textbf{(a)} Single-model accuracy (bars with $\pm 1$ std error bars and per-seed dots) and 3-seed ensemble accuracy across the $2\times 2$ design. \textbf{(b)} Mean validation NLL (solid, $\pm 1$ std band) and ECE (dashed) over epochs $1$--$25$, showing how EAC curbs late-epoch overconfidence.}
+    \label{fig:ablation}
+\end{figure}
+
+\paragraph{Finding 1: EAC delivers consistent gains in accuracy and calibration (H1 supported).}
+Enabling EAC improves validation accuracy on \textbf{every single seed pair} ($6/6$): $+1.42$ pp without BSD ($68.82\% \to 70.25\%$) and $+0.93$ pp with BSD ($68.88\% \to 69.81\%$), while raising Macro-F1 by $+1.40$ to $+1.52$ pp. Crucially, Figure~\ref{fig:ablation}(b) explains \textit{why} EAC works: without EAC, models overfit noisy FER2013 labels rapidly after epoch $10$, driving validation NLL to $0.996$ and ECE to $0.098$. By forcing flipped, independently occluded views to produce identical spatial CAMs, EAC suppresses memorization of localized label noise, cutting NLL by $\approx 0.094$ (to $0.902$) and ECE by $33\%$ (to $0.066$) while converging earlier (best epochs $14$--$18$ vs.\ $18$--$30$ for \texttt{base}). Furthermore, EAC internalizes horizontal-flip invariance: 2-view horizontal-flip Test-Time Augmentation (TTA) adds $+0.24$ pp on \texttt{base} ($68.82\% \to 69.07\%$) but yields $-0.09$ pp on \texttt{eac} ($70.25\% \to 70.16\%$) and $-0.17$ pp on \texttt{full}, eliminating the need for 2-view TTA at inference. The sole trade-off is training compute: the concatenated $2B$ forward pass increases training time from $52.1$ s/epoch (\texttt{base}) to $90.2$ s/epoch (\texttt{eac}, $1.73\times$), with zero test-time cost.
+
+\paragraph{Finding 2: BSD shows no measurable benefit on FER2013 (H2 not supported).}
+Contrary to our initial hypothesis, adding BSD shifts single-model validation accuracy by only $+0.06$ pp without EAC ($68.82\% \to 68.88\%$) and $-0.44$ pp with EAC ($70.25\% \to 69.81\%$), failing our pre-specified $>2$ std criterion. Even on the 3-seed ensemble, \texttt{eac}-only ($71.62\%$ Acc, $66.52\%$ Macro-F1) outperforms \texttt{full} ($70.82\%$ Acc, $65.77\%$ Macro-F1), and \texttt{full} slightly trails \texttt{base} ensemble ($71.04\%$) on validation accuracy (though matching Macro-F1 at $65.77\%$ and markedly beating \texttt{base} on NLL $0.862$ vs.\ $0.901$ and ECE $0.056$ vs.\ $0.076$). We emphasize statistical caution: with $3$ seeds and $2{,}738$ validation images, the data support \textit{``no measurable benefit from BSD''}, not a claim that BSD intrinsically degrades all FER models. Section~\ref{sec:error_analysis} provides visual evidence explaining why unaligned crops blunt BSD's intended mechanism.
+
+\subsection{Final Test Performance and Duplicate Leakage Audit (RQ3)}
+\label{sec:test_results}
+
+Following our anti-leakage protocol, only the pre-committed full model (\texttt{effb0\_\allowbreak sym\_\allowbreak ddamfn\_\allowbreak eac}) from the controlled 3-seed run was evaluated on FER2013 \texttt{test/} with single-view inference (\texttt{use\_tta=False}, \texttt{posthoc\_\allowbreak tau=0.0}). Table~\ref{tab:test_breakdown} reports every individual seed, the single-model mean $\pm$ std, and the 3-seed ensemble across all three duplicate-audit subsets. (Consistent with strict reporting discipline, Table~\ref{tab:test_breakdown} uses exclusively the controlled retrained run without mixing numbers from the earlier run.)
+
+\begin{table}[t]
+\centering
+\caption{Final test breakdown for the controlled 3-seed \texttt{effb0\_sym\_ddamfn\_eac} run (single-view, $\tau=0.0$) across all $7{,}178$ test images, exact-duplicate-free ($6{,}685$, excluding $493$ pixel-MD5 copies in train), and near-duplicate-free ($6{,}640$, also excluding $45$ dHash matches) subsets.}
+\label{tab:test_breakdown}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Model & Subset & $n$ & Acc (\%) & Mac-F1 (\%) & Bal-Acc (\%) & NLL ($\downarrow$) & ECE ($\downarrow$) \\
+\midrule
+Seed 42 & All & 7,178 & 71.13 & 70.02 & 68.51 & 0.8764 & 0.0668 \\
+Seed 43 & All & 7,178 & 71.13 & 70.48 & 69.09 & 0.9191 & 0.0970 \\
+Seed 44 & All & 7,178 & 70.59 & 68.87 & 67.42 & 0.8607 & 0.0496 \\
+\textbf{Single Mean $\pm$ Std} & \textbf{All} & \textbf{7,178} & $\mathbf{70.95\pm 0.31}$ & $\mathbf{69.79\pm 0.83}$ & $\mathbf{68.34\pm 0.85}$ & \textbf{0.8854} & \textbf{0.0711} \\
+\textbf{3-Seed Ensemble} & \textbf{All} & \textbf{7,178} & \textbf{72.61} & \textbf{71.64} & \textbf{70.07} & \textbf{0.8288} & \textbf{0.0500} \\
+\midrule
+Seed 42 & No Exact Dup. & 6,685 & 69.47 & 67.14 & 65.42 & 0.9229 & 0.0768 \\
+Seed 43 & No Exact Dup. & 6,685 & 69.36 & 67.39 & 65.76 & 0.9709 & 0.1083 \\
+Seed 44 & No Exact Dup. & 6,685 & 68.96 & 65.97 & 64.47 & 0.9015 & 0.0588 \\
+\textbf{Single Mean $\pm$ Std} & \textbf{No Exact Dup.} & \textbf{6,685} & $\mathbf{69.26\pm 0.27}$ & $\mathbf{66.83\pm 0.76}$ & $\mathbf{65.22\pm 0.67}$ & \textbf{0.9318} & \textbf{0.0813} \\
+\textbf{3-Seed Ensemble} & \textbf{No Exact Dup.} & \textbf{6,685} & \textbf{70.89} & \textbf{68.47} & \textbf{66.66} & \textbf{0.8730} & \textbf{0.0585} \\
+\midrule
+Single Mean $\pm$ Std & No Near Dup. & 6,640 & $69.26\pm 0.27$ & $66.79\pm 0.77$ & $65.16\pm 0.68$ & 0.9317 & 0.0812 \\
+3-Seed Ensemble & No Near Dup. & 6,640 & 70.89 & 68.44 & 66.62 & 0.8727 & 0.0583 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Three key conclusions emerge from Table~\ref{tab:test_breakdown}:
+\begin{enumerate}
+    \item \textbf{Compact 3-seed ensembling adds substantial value across every metric:} Averaging three $3.70$M models boosts full-test accuracy by $+1.66$ pp ($70.95\% \to 72.61\%$), Macro-F1 by $+1.85$ pp ($69.79\% \to 71.64\%$), and cuts ECE by $30\%$ ($0.0711 \to 0.0500$). As a reproducibility check, an earlier independent 3-seed Kaggle run of the same v3 codebase achieved $72.21\%$ test accuracy, $70.80\%$ Macro-F1, and $0.0410$ ECE---within $0.40$ pp of the controlled retrained ensemble ($72.61\%$), reflecting normal GPU nondeterminism.
+    \item \textbf{Dataset duplicates inflate FER2013 test accuracy by $\approx 1.7$ pp:} Dropping the $493$ exact MD5 train--test duplicates reduces single-model accuracy by $1.69$ pp ($70.95\% \to 69.26\%$), ensemble accuracy by $1.72$ pp ($72.61\% \to 70.89\%$), and ensemble Macro-F1 by $3.17$ pp ($71.64\% \to 68.47\%$). Notice that duplicate-free test accuracy ($69.26\%$ single; $70.89\%$ ensemble) closely matches our clean dHash-grouped validation accuracy ($69.81\%$ single; $70.82\%$ ensemble), validating our leak-free validation design.
+    \item \textbf{Near-duplicate dHash impact is negligible beyond exact copies:} Removing the $45$ additional test images matching train solely by dHash alters accuracy by $<0.01$ pp ($70.89\% \to 70.89\%$), showing that exact pixel copying drives virtually all train--test inflation.
+\end{enumerate}
+
+\subsection{Official FER2013 Benchmark Protocol and Literature Comparison}
+\label{sec:official_benchmark}
+
+Comparing Protocol~A ($24{,}696$ train, single-view, combined $7{,}178$ test) directly against published FER2013 papers introduces three protocol confounds: $14\%$ less training data ($22\%$ less \texttt{disgust}: $339$ vs.\ $436$), single-view inference vs.\ 10-crop or multi-view TTA, and combined test vs.\ \texttt{PrivateTest} ($3{,}589$ images, which is historically easier than \texttt{PublicTest}). To establish an exact apples-to-apples benchmark, we trained the identical \texttt{effb0\_\allowbreak sym\_\allowbreak ddamfn\_\allowbreak eac} architecture ($3.70$M/seed, seeds $42, 43, 44$) under \textbf{Protocol~B} ($28{,}709$ \texttt{Training} / $3{,}589$ \texttt{PublicTest} validation / $3{,}589$ \texttt{PrivateTest} evaluation). On \texttt{PublicTest} validation, individual seeds achieved $71.36\%\pm 0.40\%$ accuracy ($69.95\%\pm 0.70\%$ Macro-F1) and the 3-seed ensemble reached $72.11\%$ ($70.94\%$ Macro-F1, ECE $0.0513$, fitted Temperature $T=1.032$).
+
+Table~\ref{tab:official_test} reports the full per-seed and 3-seed ensemble breakdown on \texttt{PrivateTest} ($3{,}589$ images) under both single-view ($1\times$) and 10-crop TTA ($10\times$, scale $1.125$, $180\times 180 \to 160\times 160$), alongside exact-duplicate-free ($3{,}301$) and near-duplicate-free ($3{,}275$) subsets.
+
+\begin{table}[t]
+\centering
+\caption{Official FER2013 Protocol~B evaluation on \texttt{PrivateTest} ($n=3{,}589$; trained on all $28{,}709$ \texttt{Training} images, selected on \texttt{PublicTest}) for \texttt{effb0\_sym\_ddamfn\_eac} ($3.70$M/seed), comparing single-view ($1\times$) and 10-crop TTA ($10\times$) with and without the $288$ exact MD5 train--test duplicates ($8.02\%$).}
+\label{tab:official_test}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllrrrrrr@{}}
+\toprule
+Eval View & Model & Subset & $n$ & Acc (\%) & Mac-F1 (\%) & Bal-Acc (\%) & NLL ($\downarrow$) & ECE ($\downarrow$) \\
+\midrule
+\multirow{6}{*}{Single-View ($1\times$)}
+ & Seed 42 / 43 / 44 & All & 3,589 & \multicolumn{5}{c}{\textit{72.89 / 73.42 / 72.47\% Acc \quad (72.63 / 73.13 / 72.29\% Mac-F1)}} \\
+ & \textbf{Single Mean $\pm$ Std} & \textbf{All} & \textbf{3,589} & $\mathbf{72.93\pm 0.48}$ & $\mathbf{72.68\pm 0.42}$ & $\mathbf{71.58\pm 0.29}$ & \textbf{0.8231} & \textbf{0.0563} \\
+ & \textbf{3-Seed Ensemble} & \textbf{All} & \textbf{3,589} & \textbf{73.64} & \textbf{73.32} & \textbf{72.09} & \textbf{0.7784} & \textbf{0.0421} \\
+\cmidrule(lr){2-9}
+ & Single Mean $\pm$ Std & No Exact Dup. & 3,301 & $71.16\pm 0.56$ & $69.71\pm 0.61$ & $68.33\pm 0.51$ & 0.8723 & 0.0654 \\
+ & \textbf{3-Seed Ensemble} & \textbf{No Exact Dup.} & \textbf{3,301} & \textbf{71.86} & \textbf{70.24} & \textbf{68.64} & \textbf{0.8252} & \textbf{0.0479} \\
+ & 3-Seed Ensemble & No Near Dup. & 3,275 & 71.85 & 70.20 & 68.58 & 0.8256 & 0.0485 \\
+\midrule
+\multirow{6}{*}{10-Crop TTA ($10\times$)}
+ & Seed 42 / 43 / 44 & All & 3,589 & \multicolumn{5}{c}{\textit{73.34 / 73.42 / 73.56\% Acc \quad (72.36 / 72.09 / 73.12\% Mac-F1)}} \\
+ & \textbf{Single Mean $\pm$ Std} & \textbf{All} & \textbf{3,589} & $\mathbf{73.44\pm 0.11}$ & $\mathbf{72.52\pm 0.53}$ & $\mathbf{71.83\pm 0.64}$ & \textbf{0.7872} & \textbf{0.0427} \\
+ & \textbf{3-Seed Ensemble} & \textbf{All} & \textbf{3,589} & \textbf{74.17} & \textbf{73.38} & \textbf{72.75} & \textbf{0.7542} & \textbf{0.0352} \\
+\cmidrule(lr){2-9}
+ & Single Mean $\pm$ Std & No Exact Dup. & 3,301 & $71.65\pm 0.17$ & $69.29\pm 0.68$ & $68.48\pm 0.71$ & 0.8337 & 0.0474 \\
+ & \textbf{3-Seed Ensemble} & \textbf{No Exact Dup.} & \textbf{3,301} & \textbf{72.37} & \textbf{70.16} & \textbf{69.39} & \textbf{0.7988} & \textbf{0.0372} \\
+ & 3-Seed Ensemble & No Near Dup. & 3,275 & 72.37 & 70.11 & 69.32 & 0.7986 & 0.0383 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:official_test} cleanly quantifies each protocol factor:
+\begin{itemize}
+    \item \textbf{Restoring full training data and evaluating PrivateTest:} Switching from Protocol~A ($70.95\%$ single / $72.61\%$ ensemble) to Protocol~B single-view raises accuracy by $+1.98$ pp for single models ($72.93\%\pm 0.48\%$) and $+1.03$ pp for the ensemble ($73.64\%$, with minority \texttt{disgust} reaching $80.81\%$ F1, $90.91\%$ precision, and $72.73\%$ recall on $n=55$).
+    \item \textbf{Effect of 10-Crop TTA:} Adding standard 10-crop averaging contributes a further $+0.51$ pp on single models ($72.93\% \to 73.44\%$, shrinking inter-seed std to just $\pm 0.11$ pp) and $+0.53$ pp on the 3-seed ensemble ($73.64\% \to 74.17\%$), while substantially improving calibration (single ECE $0.0563 \to 0.0427$; ensemble ECE $0.0421 \to 0.0352$, NLL $0.7542$).
+    \item \textbf{Consistent leakage inflation on PrivateTest:} Removing the $288$ exact pixel duplicates ($8.02\%$ of \texttt{PrivateTest}) reduces accuracy consistently by $1.77$--$1.80$ pp across every model and view ($73.44\% \to 71.65\%$ single 10-crop; $74.17\% \to 72.37\%$ ensemble 10-crop), while dropping the $26$ additional dHash-only matches alters accuracy by $\le 0.01$ pp.
+\end{itemize}
+
+Table~\ref{tab:context} compares our Protocol~B results directly against published FER2013 benchmarks under matched single-model and ensemble categories.
+
+\begin{table}[t]
+\centering
+\caption{Matched comparison with published FER2013 benchmarks under the official protocol ($28{,}709$ train / \texttt{PrivateTest} $3{,}589$), separated into single-model methods and multi-model ensembles. \textit{Input Size} is height$\times$width in pixels; ``n/r'' denotes parameter count not explicitly reported in the original paper.}
+\label{tab:context}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrccc@{}}
+\toprule
+Method & Backbone / Type & Params & Input Size & Eval View & PrivateTest Acc & Clean Acc \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Single-Model Methods}} \\
+Human estimate~\cite{goodfellow2015challenges} & Human raters & --- & $48\times 48$ & --- & $65\pm 5\%$ & --- \\
+mini-Xception~\cite{arriaga2017minixception} & Depthwise Sep.\ CNN & $\sim 0.06$M & $48\times 48$ & 1-view & $66.0\%$ & --- \\
+Deep-Emotion~\cite{minaee2021deepemotion} & Attentional CNN + STN & n/r & $48\times 48$ & 1-view & $70.02\%$ & --- \\
+CNN + L2-SVM~\cite{tang2013svm} & 4-layer CNN + SVM & n/r & $48\times 48$ & multi-crop & $71.2\%$ & --- \\
+Pramerdorfer \& Kampel~\cite{pramerdorfer2016fer} & Inception (16-layer) & 1.2M & $48\times 48$ & 10-crop & $71.6\%$ & --- \\
+Pramerdorfer \& Kampel~\cite{pramerdorfer2016fer} & ResNet (33-layer) & 5.3M & $48\times 48$ & 10-crop & $72.4\%$ & --- \\
+Pramerdorfer \& Kampel~\cite{pramerdorfer2016fer} & VGG (10-layer) & 1.8M & $48\times 48$ & 10-crop & $72.7\%$ & --- \\
+\textbf{Ours (1 model, 1-view)} & \textbf{SymDDAMFN + EAC} & \textbf{3.70M} & $\mathbf{160\times 160}$ & \textbf{1-view} & $\mathbf{72.93\pm 0.48\%}$ & $\mathbf{71.16\%}$ \\
+Tuned VGGNet~\cite{khaireddin2021fer} & Modified VGGNet & n/r & $48\times 48$ & 10-crop & $73.28\%$ & --- \\
+\textbf{Ours (1 model, 10-crop)} & \textbf{SymDDAMFN + EAC} & \textbf{3.70M} & $\mathbf{160\times 160}$ & \textbf{10-crop} & $\mathbf{73.44\pm 0.11\%}$ & $\mathbf{71.65\%}$ \\
+ResMaskingNet~\cite{pham2021resmasking} & ResNet34 + U-Net Masks & 142.9M & $224\times 224$ & multi-crop & $74.14\%$ & --- \\
+LHC-Net~\cite{pecoraro2022lhcnet} & ResNet34v2 + LHC Attn. & 32.4M & $224\times 224$ & det.\ TTA* & $74.42\%$ & --- \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Multi-Model Ensembles}} \\
+\textbf{Ours (3-seed, 1-view)} & \textbf{3$\times$ SymDDAMFN Deep Ens.} & \textbf{11.09M} & $\mathbf{160\times 160}$ & \textbf{1-view} & $\mathbf{73.64\%}$ & $\mathbf{71.86\%}$ \\
+\textbf{Ours (3-seed, 10-crop)} & \textbf{3$\times$ SymDDAMFN Deep Ens.} & \textbf{11.09M} & $\mathbf{160\times 160}$ & \textbf{10-crop} & $\mathbf{74.17\%}$ & $\mathbf{72.37\%}$ \\
+Pramerdorfer \& Kampel~\cite{pramerdorfer2016fer} & 8-CNN Ensemble & n/r & $48\times 48$ & 10-crop & $75.2\%$ & --- \\
+Georgescu et al.~\cite{georgescu2019local} & 3 CNNs + BOVW + SVM & n/r & multi-scale & multi & $75.42\%$ & --- \\
+ResMaskingNet (6-model)~\cite{pham2021resmasking} & 6-CNN Ensemble & $>200$M & $224\times 224$ & multi-crop & $76.82\%$ & --- \\
+\bottomrule
+\end{tabular}}
+
+\vspace{2pt}
+{\raggedright\scriptsize *LHC-Net~\cite{pecoraro2022lhcnet} applies deterministic flip+shift+rotate TTA rather than 10-crop; \textit{Clean Acc} removes exact MD5 train--test copies ($n=3{,}301$ on \texttt{PrivateTest}), not reported by prior papers.\par}
+\end{table}
+
+\paragraph{Single-Model Comparison.}
+Under the matched official FER2013 protocol, our compact $3.70$M single model already reaches $72.93\%\pm 0.48\%$ \textbf{without any TTA}, outperforming mini-Xception ($66.0\%$~\cite{arriaga2017minixception}), Deep-Emotion ($70.02\%$~\cite{minaee2021deepemotion}), Tang's CNN+SVM ($71.2\%$~\cite{tang2013svm}), and all three 10-crop CNNs of Pramerdorfer and Kampel ($71.6\%$--$72.7\%$~\cite{pramerdorfer2016fer}). With standard 10-crop TTA, our single model achieves \textbf{$73.44\%\pm 0.11\%$}---surpassing Tuned VGGNet ($73.28\%$~\cite{khaireddin2021fer}) on every individual seed ($73.34\%$, $73.42\%$, $73.56\%$)---while sitting within $0.70$ pp of ResMaskingNet ($74.14\%$~\cite{pham2021resmasking}) at \textbf{$38.6\times$ fewer parameters ($142.9$M)} and within $0.98$ pp of LHC-Net ($74.42\%$~\cite{pecoraro2022lhcnet}) at \textbf{$8.8\times$ fewer parameters ($32.4$M)}.
+
+\paragraph{Ensemble Comparison and Efficiency Trade-offs.}
+Using a 3-seed Deep Ensemble ($11.09$M total parameters, still smaller than a single ResNet-18~\cite{he2016resnet}) attains $73.64\%$ (single-view) and \textbf{$74.17\%$} (10-crop TTA, ECE $0.0352$), matching single-model ResMaskingNet ($74.14\%$) at $12.9\times$ fewer parameters and trailing heavy multi-architecture ensembles ($75.2\%$--$76.82\%$~\cite{pramerdorfer2016fer,georgescu2019local,pham2021resmasking}) by $1.03$--$2.65$ pp while requiring $>18\times$ fewer parameters than 6-model ResMaskingNet ($>200$M). On a Tesla T4 GPU ($160\times 160$, FP32 inference mode, 20 timed runs after 3 warmups), one model executes in $10.28$--$10.78$ ms/image at batch~$1$ and $0.895$--$0.901$ ms/image at batch~$64$ ($\approx 1{,}110$ img/s). Both 3-seed ensembling ($3\times$ training and inference compute) and 10-crop TTA ($10\times$ inference passes) represent explicit latency--accuracy trade-offs; for strict real-time edge deployment, a single 1-view model already delivers $72.93\%$ at $<1$ ms/image (batched).
+
+\subsection{Per-Class Error Analysis, Qualitative Diagnostics, and Calibration}
+\label{sec:error_analysis}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig3_test_confusion.pdf}
+    \caption{Error analysis of the controlled 3-seed \texttt{effb0\_sym\_ddamfn\_eac} ensemble on full FER2013 test ($n=7{,}178$, $72.61\%$ Acc, $71.64\%$ Macro-F1). \textbf{(a)} Row-normalized confusion matrix with raw counts. \textbf{(b)} Per-class precision, recall, and F1-score with class supports.}
+    \label{fig:confusion}
+\end{figure}
+
+Figure~\ref{fig:confusion} dissects per-class performance on the $7{,}178$ test images:
+\begin{itemize}
+    \item \textbf{High-precision expressions:} \texttt{happy} ($89.7\%$ F1, $90.2\%$ recall) and \texttt{surprise} ($82.4\%$ F1, $80.7\%$ recall) are cleanly separated thanks to distinct mouth and eye geometry. Remarkably, despite comprising only $1.37\%$ of training data, minority \texttt{disgust} reaches \textbf{$89.9\%$ precision} and \textbf{$74.7\%$ F1} ($64.0\%$ recall), with almost all its misses ($26/111 = 23.4\%$) falling into visually adjacent \texttt{angry} (shared brow furrow and nose wrinkle). Note that exact train--test duplicates contribute noticeably to \texttt{disgust} test scores (Macro-F1 drops $3.17$ pp when removing duplicates vs.\ $1.72$ pp for accuracy).
+    \item \textbf{Dominant error cluster:} Misclassifications concentrate heavily among subtle, low-arousal negative/neutral classes: \texttt{sad}$\to$\texttt{neutral} ($243$ errors, $19.5\%$ of \texttt{sad}), \texttt{fear}$\to$\texttt{sad} ($174$, $17.0\%$), \texttt{neutral}$\to$\texttt{sad} ($142$, $11.5\%$), \texttt{fear}$\to$\texttt{neutral} ($120$, $11.7\%$), and \texttt{angry}$\to$\texttt{neutral}/\texttt{sad} ($109$ and $108$, $\approx 11.3\%$ each). Consequently, \texttt{fear} exhibits the lowest recall ($52.8\%$) and F1 ($59.2\%$).
+\end{itemize}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig4_qualitative_maps.png}
+    \caption{Qualitative diagnostics from the trained v3 model on four real FER2013 validation samples, including three successes (\texttt{angry}, \texttt{disgust}, \texttt{happy}) and one representative failure case (\texttt{fear} misclassified as \texttt{sad}, crimson border). Columns compare BSD symmetric/asymmetric mid-level activations, Bounded DDAN attention heads, and original vs.\ unflipped-from-flip Exact CAMs.}
+    \label{fig:qualitative}
+\end{figure}
+
+Figure~\ref{fig:qualitative} offers direct mechanistic insight from four real FER2013 validation samples---including a representative failure case (\texttt{fear}$\to$\texttt{sad}, row~3, reflecting the second-largest test confusion pair):
+\begin{enumerate}
+    \item \textbf{Visual proof of EAC flip-equivariance:} Columns~6 and~7 (\texttt{CAM (Orig.)} vs.\ \texttt{CAM (Unflip)}) are virtually indistinguishable across all four faces, confirming that EAC learns spatially consistent discriminative localization invariant to horizontal mirroring.
+    \item \textbf{Why BSD underperformed on FER2013:} Look at \texttt{BSD} $|F_{\text{asym}}|$ (Column~3) in rows~1 and~3 ($3/4$ rotated heads) and row~2 (visible watermark on the lower-left cheek). Because FER2013 faces are not landmark-aligned to the image vertical axis, naive pixel-grid mirroring $\operatorname{Flip}_W(F)$ subtracts cheek/background pixels from opposite facial features, causing $|F_{\text{asym}}|$ to highlight \textit{head-pose silhouettes, lighting gradients, and watermarks} rather than true muscular asymmetry. Meanwhile, once EAC already enforces flip consistency, BSD's symmetric branch becomes largely redundant.
+    \item \textbf{Calibration and post-hoc diagnostics:} On the earlier v3 3-seed validation run, Temperature Scaling~\cite{guo2017calibration} fitted $T=1.027$ (nudging ensemble NLL $0.8544\to 0.8540$ and ECE $0.0441\to 0.0422$), confirming near-optimal calibration out of the box. Sweeping Post-hoc Logit Adjustment~\cite{menon2021logit} ($\hat{z} - \tau \log \pi$) on validation showed $\tau=0.5$ raises Macro-F1 ($65.89\% \to 66.58\%$) and Balanced Accuracy ($63.85\% \to 65.75\%$) at unchanged accuracy ($70.89\%$); however, we kept $\tau=0.0$ on test to preserve clean unadjusted probabilities and avoid overfitting $\tau$ on $40$ validation \texttt{disgust} images.
+\end{enumerate}
+
+\subsection{Honest Account of Unsuccessful Experiments}
+In addition to BSD's null result in Section~\ref{sec:ablation}, two earlier design iterations failed and directly informed v3:
+\begin{enumerate}
+    \item \textbf{Unbounded Spatial Softmax in DDAN (v1):} Although single-seed v1 reached $70.64\%$ validation accuracy ($66.45\%$ Macro-F1), inspecting attention maps revealed that $\operatorname{softmax}_{H\times W}(\cdot)\cdot (HW)$ caused DDAN Head~2 to collapse onto the bottom border row. Switching to Bounded Coordinate Attention $M_k \in (0, 1)$ plus zero-mean Pearson decorrelation (v3) eliminated border collapse and improved single-seed Macro-F1 to $66.71\%$ (\texttt{disgust} F1 $59.02\%$).
+    \item \textbf{Synchronized CutMix and Over-Regularization (v2):} Adding synchronized CutMix~\cite{yun2019cutmix} alongside stronger EAC weight ($0.25$), higher label smoothing ($0.08$), and lower LR ($2\times 10^{-4}$) degraded single-seed validation accuracy by $-0.95$ pp ($70.64\% \to 69.69\%$) and Macro-F1 by $-1.13$ pp ($66.45\% \to 65.32\%$), producing under-confident predictions (fitted Temperature $T=0.944$). Mechanistically, pasting a rectangular facial patch from another person onto a face breaks left--right anatomical coherence for BSD and introduces conflicting local CAM targets for EAC. Removing CutMix (\texttt{cutmix\_share}$=0.0$) and restoring v1 regularization weights cleanly resolved this regression in v3.
+\end{enumerate}
+
+% ==============================================================================
+\section{Limitations}
+\label{sec:limitations}
+% ==============================================================================
+
+To keep our claims strictly within the scope of the evidence, we highlight five limitations:
+\begin{enumerate}
+    \item \textbf{Test score measured for full model only:} To avoid selecting among variants on test splits, both Protocol~A (\texttt{test/}) and Protocol~B (\texttt{PrivateTest}) evaluated only \texttt{effb0\_\allowbreak sym\_\allowbreak ddamfn\_\allowbreak eac}. Because \texttt{effb0\_\allowbreak ddamfn\_\allowbreak eac} (without BSD) achieved higher clean validation accuracy ($70.25\%$ single / $71.62\%$ ensemble vs.\ $69.81\%$ / $70.82\%$), our results prove EAC's superiority on validation but do not yet measure \texttt{effb0\_\allowbreak ddamfn\_\allowbreak eac} on \texttt{PrivateTest}.
+    \item \textbf{Sample size and statistical power:} Three random seeds and $2{,}738$ validation images (with only $40$ \texttt{disgust} examples) provide modest statistical power. While EAC's $6/6$ seed wins are compelling, BSD's $-0.44$ pp difference under EAC remains within small-sample variability and cannot rule out potential utility on landmark-aligned datasets.
+    \item \textbf{Single dataset and domain shift:} All experiments were conducted on FER2013 ($48\times 48$ grayscale, noisy labels). Cross-dataset generalization to higher-resolution RGB benchmarks (RAF-DB, AffectNet, FERPlus) and subgroup fairness across age, gender, and ethnicity were not evaluated.
+    \item \textbf{Alignment-free BSD assumption:} BSD reflects across the image center rather than an estimated facial symmetry axis; incorporating lightweight landmark frontalization or learned spatial transformers before decomposition remains untested.
+    \item \textbf{Untested backbone family and edge deployment:} Although the $1.73$M MixedFeatureNet family is implemented and CPU-verified in our repository, GPU ablation focused on EfficientNet-B0. Similarly, latency was measured on a Tesla T4 GPU rather than mobile CPUs or embedded accelerators.
+\end{enumerate}
+
+% ==============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+% ==============================================================================
+
+We presented a rigorous empirical study of compact Facial Expression Recognition on FER2013 using \textbf{SymDDAMFN+EAC v3} under a leakage-controlled multi-seed protocol. Our controlled $2\times 2$ ablation establishes that \textbf{Erasing Attention Consistency (EAC)} is the primary driver of performance, boosting single-model validation accuracy by $+0.93$ to $+1.42$ pp across all seed pairs while cutting validation ECE by a third and removing the need for test-time flip augmentation. In contrast, our proposed \textbf{Bilateral Symmetry Decomposition (BSD)} module yielded no measurable improvement ($+0.06$ / $-0.44$ pp), which qualitative diagnostics trace to unaligned head poses and image artifacts in FER2013, and CutMix proved counterproductive when combined with flip-consistency training. On our leakage-controlled split ($24{,}696$ clean train / $7{,}178$ combined test), our compact 3-seed ensemble ($11.09$M total parameters, smaller than a single ResNet-18) achieves $72.61\%$ accuracy ($71.64\%$ Macro-F1, ECE $0.050$) across all $7{,}178$ images, and $70.89\%$ ($68.47\%$ Macro-F1) after removing $493$ exact pixel duplicates shared with training. Under the literature-matched official FER2013 protocol ($28{,}709$ train / \texttt{PublicTest} val / \texttt{PrivateTest} test), a single $3.70$M model achieves $72.93\%\pm 0.48\%$ (single-view) and $73.44\%\pm 0.11\%$ (10-crop TTA)---surpassing Tuned VGGNet ($73.28\%$) and prior compact CNNs---while the $11.09$M 3-seed ensemble reaches $73.64\%$ (single-view) and $74.17\%$ (10-crop TTA, ECE $0.0352$), with exact-duplicate auditing consistently quantifying a $1.7$--$1.8$ pp inflation inherent to FER2013 ($71.65\%$ single / $72.37\%$ ensemble clean on \texttt{PrivateTest}). For practitioners building compact FER systems, we recommend pairing high-resolution EfficientNet-B0 and Bounded DDAN with EAC (omitting BSD and CutMix) and always reporting duplicate-free test metrics alongside official benchmark scores. Future work will evaluate EAC-only and landmark-aligned symmetry variants across RAF-DB and FERPlus.
+
+\subsubsection*{Reproducibility and AI Assistance Disclosure.}
+All training code (\texttt{notebooks/\allowbreak sym-ddamfn-eac/\allowbreak fer2013-\allowbreak sym-ddamfn-eac-\allowbreak kaggle.ipynb}), automated CPU verification tests (\texttt{verify\_\allowbreak notebook.py}), raw ablation CSV/JSON logs, and predictions are versioned in our project repository. In accordance with course academic integrity guidelines, AI assistance was used solely to help draft, translate, and polish the English prose and LaTeX formatting of this report; all model implementations, Kaggle GPU runs, raw experimental measurements, statistical interpretations, and bibliographic citations were verified directly against repository artifacts and published sources by the authors.
+
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}
