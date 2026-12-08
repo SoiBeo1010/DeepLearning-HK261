@@ -1,11 +1,26 @@
 # DeepLearning-HK261
 
-Nhận diện cảm xúc khuôn mặt (FER2013) bằng **ResNet18 + Compact Convolutional
-Transformer (CCT)**. Dự án có notebook huấn luyện, module Python dùng chung và
-ứng dụng nhận diện qua webcam hoặc ảnh.
+Nhận diện cảm xúc khuôn mặt trên FER2013 (7 lớp: `angry, disgust, fear, happy,
+neutral, sad, surprise`). Mô hình chính hiện tại là **SymDDAMFN + EAC v3**:
+backbone EfficientNet-B0 pretrained ImageNet (ảnh 160 × 160) + module đối xứng
+**BSD** của nhóm + attention **DDAN** (từ DDAMFN) + loss **EAC** (ECCV 2022),
+khoảng `3,70M` tham số mỗi model.
 
-Xem [tài liệu kiến trúc model](docs/model-architecture.md) để biết luồng dữ liệu,
-cấu trúc từng khối, số tham số, cấu hình huấn luyện và các giới hạn hiện tại.
+| Kết quả SymDDAMFN + EAC v3 | Giá trị |
+|---|---|
+| Validation, trung bình 1 seed (3 seeds) | `69,87% ± 0,22` accuracy |
+| Test, ensemble 3 seeds (`7.178` ảnh) | `72,21%` accuracy · `70,80%` macro-F1 · ECE `0,041` |
+| Test, chạy lại: ensemble 3 seeds / trung bình 1 model | `72,61%` / `70,95%` accuracy |
+| Test, chạy lại, bỏ `493` ảnh trùng train | `70,89%` / `69,26%` accuracy |
+
+Thí nghiệm đối chứng trên validation: **EAC** tăng `0,9`-`1,4` điểm accuracy, còn
+**BSD** chưa cho thấy cải thiện đo được. Chi tiết ở
+[tổng hợp kết quả](docs/results-sym-ddamfn-eac.md).
+
+`493` ảnh test trùng pixel với ảnh train (đặc điểm có sẵn của FER2013), nên điểm
+test bị đẩy lên khoảng `1,7` điểm. Ứng dụng webcam/ảnh trong `main.py` và `src/fer/` vẫn
+dùng mô hình **CCT + ResNet18** đời đầu; [tài liệu kiến trúc](docs/model-architecture.md)
+mô tả mô hình đó.
 
 ## Cấu trúc
 
@@ -14,10 +29,13 @@ DL/
 ├── main.py                    # CLI webcam / ảnh
 ├── src/fer/                   # Model, inference và pipeline huấn luyện CCT
 ├── notebooks/
+│   ├── sym-ddamfn-eac/        # Mô hình chính: SymDDAMFN + EAC, bản Kaggle và script kiểm tra
+│   ├── resnet18/              # ResNet-18 tối ưu, bản Kaggle
+│   ├── convnext-mra/          # ConvNeXt-Tiny + Multi-Region Attention, bản Kaggle và script kiểm tra
 │   ├── cct/                   # CCT + ResNet18, bản local và Kaggle
 │   ├── custom-cnn/            # CNN tự thiết kế, bản Kaggle
 │   └── pair-correction/       # MobileNetV3, bản Kaggle và script kiểm tra
-├── docs/                      # Tài liệu kiến trúc
+├── docs/                      # Kiến trúc CCT, review và kết quả SymDDAMFN + EAC
 ├── models/                    # Checkpoint cục bộ
 ├── outputs/                   # Kết quả và báo cáo của các run cục bộ
 ├── tests/                     # Kiểm thử inference và training
@@ -27,13 +45,15 @@ DL/
 ```
 
 Mỗi nhóm notebook có thư mục `results/` khi có bản đã chạy lưu kèm output.
-Báo cáo cục bộ trong `outputs/analysis/` được chia theo cùng ba nhóm.
 
-| Nhóm | Notebook chạy mới |
-|---|---|
-| CCT + ResNet18 | [Local](notebooks/cct/fer2013-cct-resnet18-local.ipynb) · [Kaggle](notebooks/cct/fer2013-cct-resnet18-kaggle.ipynb) |
-| Custom CNN | [Kaggle](notebooks/custom-cnn/fer2013-custom-cnn-kaggle.ipynb) |
-| Pair Correction | [Kaggle](notebooks/pair-correction/fer2013-pair-correction-kaggle.ipynb) · [Hướng dẫn](notebooks/pair-correction/README.md) |
+| Nhóm | Trạng thái | Notebook |
+|---|---|---|
+| SymDDAMFN + EAC (chính) | Đã chạy v1-v3, đã test | [Kaggle](notebooks/sym-ddamfn-eac/fer2013-sym-ddamfn-eac-kaggle.ipynb) · [README](notebooks/sym-ddamfn-eac/README.md) |
+| ResNet-18 | Đã chạy tới v3 (`70,23%` validation, 1 model) | [Kaggle](notebooks/resnet18/fer2013-resnet18-kaggle.ipynb) · [README](notebooks/resnet18/README.md) |
+| ConvNeXt-MRA | Chưa chạy | [Kaggle](notebooks/convnext-mra/fer2013-convnext-mra-kaggle.ipynb) · [README](notebooks/convnext-mra/README.md) |
+| CCT + ResNet18 | Thử nghiệm đầu | [Local](notebooks/cct/fer2013-cct-resnet18-local.ipynb) · [Kaggle](notebooks/cct/fer2013-cct-resnet18-kaggle.ipynb) |
+| Custom CNN | Thử nghiệm đầu | [Kaggle](notebooks/custom-cnn/fer2013-custom-cnn-kaggle.ipynb) |
+| Pair Correction | Thử nghiệm đầu | [Kaggle](notebooks/pair-correction/fer2013-pair-correction-kaggle.ipynb) · [README](notebooks/pair-correction/README.md) |
 
 ## Cài đặt
 

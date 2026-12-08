@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "deeplearning-hk261"
 version = "0.1.0"
-description = "FER2013 facial emotion recognition using CCT and ResNet18"
+description = "FER2013 facial emotion recognition: SymDDAMFN + EAC, ResNet-18 and CCT experiments"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

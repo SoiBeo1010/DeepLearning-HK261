@@ -203,6 +203,9 @@ with tempfile.TemporaryDirectory() as tmp:
     Image.fromarray(conflict_img, mode='L').save(data_root / 'train' / 'angry' / 'conflict_a.png')
     Image.fromarray(conflict_img, mode='L').save(data_root / 'train' / 'sad' / 'conflict_b.png')
     Image.fromarray(base_img, mode='L').save(data_root / 'test' / 'angry' / 'leak_test.png')
+    near_img = base_img.copy()
+    near_img[0, 0] = near_img[0, 0] + 1 if near_img[0, 0] < 255 else 254
+    Image.fromarray(near_img, mode='L').save(data_root / 'test' / 'angry' / 'near_leak_test.png')
 
     for smoke_preset in ('mfn_sym_ddamfn_eac', 'effb0_sym_ddamfn_eac'):
         smoke_cfg = copy.deepcopy(cfg_default)
@@ -261,6 +264,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2, use_tta=False, checkpoints=res['checkpoints'],
             )
             assert 'accuracy' in test_metrics and 'macro_f1' in test_metrics and 'ece' in test_metrics
+            breakdown = ns['pd'].read_csv(run_dir / 'test_ens2_breakdown.csv')
+            assert set(breakdown['model']) == {'seed_42', 'seed_43', 'ensemble_2'}, breakdown
+            ens_rows = breakdown[breakdown['model'] == 'ensemble_2'].set_index('subset')['n_images'].to_dict()
+            assert ens_rows == {'all': 23, 'no_exact_duplicates': 22, 'no_near_duplicates': 21}, ens_rows
             print(f'[OK] Full Multi-Seed (2 seeds) + Ensemble smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
         else:
             run_dir = out_root / f'smoke_{smoke_preset}'
@@ -280,6 +287,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
             test_metrics = ns['evaluate_final_test'](run_dir, data_root, torch.device('cpu'), posthoc_tau=0.2, use_tta=False)
             assert 'accuracy' in test_metrics and 'macro_f1' in test_metrics and 'ece' in test_metrics
+            breakdown = ns['pd'].read_csv(run_dir / 'test_breakdown.csv')
+            assert set(breakdown['model']) == {'single'}, breakdown
             print(f'[OK] Full end-to-end smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
 
 # 5. Bảo đảm không notebook gốc nào bị thay đổi

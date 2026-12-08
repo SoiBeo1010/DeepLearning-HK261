@@ -82,6 +82,8 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 - **Test Accuracy:** **`72,21%`** (`5.183 / 7.178`) · **Test Macro F1:** **`70,80%`** · **Balanced Accuracy:** **`69,21%`** · **Composite:** **`71,50%`**
 - **Test NLL:** **`0,8234`** · **Test ECE (15 bins):** **`0,0410`**
 
+**Lưu ý rò rỉ train/test:** `493` ảnh test trùng pixel với ảnh trong `train/`, mô hình đã thấy chúng (kèm nhãn) khi huấn luyện nên có thể làm điểm test cao hơn thực tế. Kể cả khi giả sử cả `493` ảnh này đều đoán đúng, accuracy trên `6.685` ảnh còn lại vẫn ≥ `(5.183 − 493) / 6.685 = 70,16%`. `evaluate_final_test` nay xuất thêm `test_ens3_breakdown.csv`: điểm test của **từng seed riêng lẻ** và của ensemble, trên 3 tập con `all`, `no_exact_duplicates` (bỏ ảnh trùng `MD5`) và `no_near_duplicates` (bỏ thêm ảnh có `dHash` bằng ảnh train). Khi huấn luyện lại 3 seeds, ensemble đạt `72,61%` trên toàn bộ test và `70,89%` khi bỏ `493` ảnh trùng; trung bình 1 model là `70,95%` và `69,26%`. Xem [tổng hợp kết quả](../../docs/results-sym-ddamfn-eac.md), gồm cả bảng đối chứng BSD/EAC.
+
 | Lớp cảm xúc | Support | Precision | Recall | F1-score |
 |---|---:|---:|---:|---:|
 | `angry` | `958` | `67,58%` | `64,61%` | `66,06%` |
@@ -101,4 +103,4 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 .\.venv\Scripts\python.exe notebooks/sym-ddamfn-eac/verify_notebook.py
 ```
 
-Script tự động kiểm tra định dạng notebook sạch (không lưu output), tất cả 8 preset, đẳng thức Exact CAM (`mean(CAM) + bias == logits`), tính chất Zero-Init và đồng biến lật ngang của `BSD`, phân nhóm LLRD, gradient 2 nhánh `EAC`, bộ lọc trùng MD5/dHash, cache đĩa 1 kênh, chạy huấn luyện đầu–cuối cho cả `mfn_sym_ddamfn_eac` và `effb0_sym_ddamfn_eac`, xuất ảnh trực quan `BSD / DDAN / EAC`, nạp lại checkpoint EMA và bảo đảm không sửa đổi bất kỳ notebook nào khác trong repo.
+Script tự động kiểm tra định dạng notebook sạch (không lưu output), tất cả 8 preset, đẳng thức Exact CAM (`mean(CAM) + bias == logits`), tính chất Zero-Init và đồng biến lật ngang của `BSD`, phân nhóm LLRD, gradient 2 nhánh `EAC`, bộ lọc trùng MD5/dHash, cache đĩa 1 kênh, chạy huấn luyện đầu–cuối cho cả `mfn_sym_ddamfn_eac` và `effb0_sym_ddamfn_eac`, xuất ảnh trực quan `BSD / DDAN / EAC`, bảng điểm test theo từng seed và theo tập con bỏ ảnh trùng `MD5`/`dHash` với train, nạp lại checkpoint EMA và bảo đảm không sửa đổi bất kỳ notebook nào khác trong repo.
