@@ -61,3 +61,4 @@ Full model only, retrained because the original checkpoints are not in the repo.
 - Kaggle Tesla T4, seeds 42, 43 and 44, split fingerprint `b29031b0e5...` for all four presets, 7.75 GPU hours in total.
 - One change from the repo's presets: MixUp probability was 0.30 in all four. The repo uses 0.35 for `base` and `bsd`, which would mix the effect of EAC with a MixUp change.
 - Test was scored only for the full model. The presets were compared on validation only.
+- Raw results: [`notebooks/sym-ddamfn-eac/results/ablation-v3-2026-12-07/`](../notebooks/sym-ddamfn-eac/results/ablation-v3-2026-12-07/), one folder per preset (`base`, `bsd`, `eac`, `full`). The test scores are in `full/test_ens3_breakdown.csv`.
