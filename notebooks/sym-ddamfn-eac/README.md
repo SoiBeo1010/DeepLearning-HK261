@@ -60,6 +60,10 @@ Notebook hỗ trợ **2 họ backbone gọn**, mỗi họ có đủ **4 preset �
    - `val_single_*`, `val_tta_*`, `val_posthoc_logit_adj.csv`, `latency_benchmark.json`
    - **`bsd_symmetry_maps.png`** & **`ddan_eac_attention_maps.png`**: hình minh họa trực quan sẵn sàng đưa vào báo cáo/slide.
 5. Sau khi chốt cấu hình thắng và `POSTHOC_TAU` tối ưu từ `val_posthoc_logit_adj.csv`, đổi `RUN_FINAL_TEST = True` đúng 1 lần để đánh giá trên `test/`.
+6. **Chạy theo hệ quy chiếu chuẩn các bài báo FER2013 (`Training 28.709 / Val PublicTest 3.589 / Test PrivateTest 3.589` + `10-Crop TTA`) trên chính dataset `msambare/fer2013`:**
+   - Ở cell 3, đổi `OFFICIAL_FER2013_SPLIT = True` (khuyên dùng `EXPERIMENT = 'effb0_ddamfn_eac'` — cấu hình thắng Ablation không BSD, `3,63M` tham số/model).
+   - Ở cell cuối, đặt `RUN_FINAL_TEST = True` (`TEST_USE_TEN_CROP` tự động bật `True` khi `OFFICIAL_FER2013_SPLIT = True`).
+   - Notebook tự động tách `PublicTest_*.jpg` làm Validation và `PrivateTest_*.jpg` làm Final Test, xuất song song cả **`privatetest_ens3_breakdown.csv`** (Single-View) lẫn **`privatetest_ens3_10crop_breakdown.csv`** (10-Crop TTA, gồm đủ `all`, `no_exact_duplicates`, `no_near_duplicates` cho từng seed và ensemble).
 
 ---
 
@@ -95,6 +99,19 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 | `surprise` | `831` | `82,47%` | `80,39%` | **`81,41%`** |
 | **Tổng / Macro avg** | **`7.178`** | **`73,71%`** | **`69,21%`** | **`70,80%`** |
 
+### Kết quả theo Hệ quy chiếu chuẩn FER2013 (`OFFICIAL_FER2013_SPLIT = True`, `Training 28.709 / PublicTest 3.589 / PrivateTest 3.589`)
+
+Chạy trên chính dataset `msambare/fer2013` với `effb0_sym_ddamfn_eac` (`3,70M`/seed, seeds `42, 43, 44`, `split_fingerprint = e6928d99ca...`, notebook kết quả: [effb0-160-v3-official-3seed-privatetest](results/fer2013-sym-ddamfn-eac-effb0-160-v3-official-3seed-privatetest-2026-12-08.ipynb)):
+- **Validation (`PublicTest`, `3.589` ảnh):** trung bình 1 model `71,36% ± 0,40%` (`69,95%` Macro-F1); ensemble 3 seeds `72,11%` (`70,94%` Macro-F1, ECE `0,0513`).
+- **Kiểm toán trùng lặp `Training` vs. `PrivateTest`:** `288 / 3.589` (`8,02%`) ảnh trùng pixel `MD5` (`314 / 3.589 = 8,75%` tính cả `dHash`).
+
+| Chế độ đánh giá (`PrivateTest`) | Mô hình | Toàn bộ (`3.589` ảnh) | Bỏ `288` ảnh trùng MD5 (`3.301`) | Macro-F1 (All / Clean) | NLL / ECE (All) |
+|---|---|---:|---:|---:|---:|
+| **Single-View (`1×`)** | 1 model (mean ± std) | `72,93% ± 0,48%` | `71,16% ± 0,56%` | `72,68%` / `69,71%` | `0,8231` / `0,0563` |
+| **Single-View (`1×`)** | **3-Seed Ensemble (`11,09M`)** | **`73,64%`** | **`71,86%`** | **`73,32%`** / `70,24%` | `0,7784` / `0,0421` |
+| **10-Crop TTA (`10×`)** | **1 model (mean ± std)** | **`73,44% ± 0,11%`** | **`71,65% ± 0,17%`** | `72,52%` / `69,29%` | `0,7872` / `0,0427` |
+| **10-Crop TTA (`10×`)** | **3-Seed Ensemble (`11,09M`)** | **`74,17%`** | **`72,37%`** | **`73,38%`** / `70,16%` | **`0,7542` / `0,0352`** |
+
 ---
 
 ## 5. Kiểm tra cục bộ (CPU, dữ liệu tổng hợp)
@@ -103,4 +120,4 @@ Tất cả lượt chạy dùng chung `split_fingerprint = b29031b0e5...` (`24.6
 .\.venv\Scripts\python.exe notebooks/sym-ddamfn-eac/verify_notebook.py
 ```
 
-Script tự động kiểm tra định dạng notebook sạch (không lưu output), tất cả 8 preset, đẳng thức Exact CAM (`mean(CAM) + bias == logits`), tính chất Zero-Init và đồng biến lật ngang của `BSD`, phân nhóm LLRD, gradient 2 nhánh `EAC`, bộ lọc trùng MD5/dHash, cache đĩa 1 kênh, chạy huấn luyện đầu–cuối cho cả `mfn_sym_ddamfn_eac` và `effb0_sym_ddamfn_eac`, xuất ảnh trực quan `BSD / DDAN / EAC`, bảng điểm test theo từng seed và theo tập con bỏ ảnh trùng `MD5`/`dHash` với train, nạp lại checkpoint EMA và bảo đảm không sửa đổi bất kỳ notebook nào khác trong repo.
+Script tự động kiểm tra định dạng notebook sạch (không lưu output), tất cả 8 preset, đẳng thức Exact CAM (`mean(CAM) + bias == logits`), tính chất Zero-Init và đồng biến lật ngang của `BSD`, phân nhóm LLRD, gradient 2 nhánh `EAC`, bộ lọc trùng MD5/dHash, cache đĩa 1 kênh, chạy huấn luyện đầu–cuối cho cả `mfn_sym_ddamfn_eac` và `effb0_sym_ddamfn_eac`, xuất ảnh trực quan `BSD / DDAN / EAC`, bảng điểm test theo từng seed và theo tập con bỏ ảnh trùng `MD5`/`dHash` với train, chế độ `OFFICIAL_FER2013_SPLIT` (`Train/PublicTest/PrivateTest`) + `10-Crop TTA`, nạp lại checkpoint EMA và bảo đảm không sửa đổi bất kỳ notebook nào khác trong repo.

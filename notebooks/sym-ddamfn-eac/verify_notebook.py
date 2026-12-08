@@ -68,6 +68,8 @@ assert cfg_default['backbone_lr'] == 3e-4 and cfg_default['head_lr'] == 1.2e-3
 assert cfg_default['weight_decay'] == 3.0e-2 and cfg_default['label_smoothing'] == 0.05
 assert cfg_default['mix_probability'] == 0.30 and cfg_default['cutmix_share'] == 0.0
 assert cfg_default['train_seeds'] == [42, 43, 44]
+assert cfg_default['official_fer2013_split'] is False
+assert cfg_default['ten_crop_scale'] == 1.125
 
 for name, preset in ns['EXPERIMENT_PRESETS'].items():
     merged = {**cfg_default, **preset}
@@ -85,6 +87,7 @@ for bad_override in [
     {'selection_metric': 'roc_auc'},
     {'warmup_epochs': cfg_default['epochs']},
     {'eac_weight': -0.1},
+    {'ten_crop_scale': 0.9},
 ]:
     try:
         ns['validate_config']({**cfg_default, **bad_override})
@@ -290,6 +293,78 @@ with tempfile.TemporaryDirectory() as tmp:
             breakdown = ns['pd'].read_csv(run_dir / 'test_breakdown.csv')
             assert set(breakdown['model']) == {'single'}, breakdown
             print(f'[OK] Full end-to-end smoke run ({smoke_preset}) + BSD/EAC plots + Test eval verified.')
+
+    # 4b. Kiểm tra OFFICIAL_FER2013_SPLIT (Train=all train/, Val=PublicTest_*, Test=PrivateTest_*) + 10-Crop TTA
+    tc_tf = ns['build_ten_crop_transform']({**cfg_default, 'image_size': 112, 'ten_crop_scale': 1.125})
+    assert isinstance(tc_tf.transforms[-1], ns['TenCropToTensor'])
+    assert tc_tf(Image.fromarray(base_img, mode='L')).shape == (10, 3, 112, 112)
+
+    off_root = tmp_path / 'fer2013_official'
+    for cname in ns['CLASS_NAMES']:
+        (off_root / 'train' / cname).mkdir(parents=True, exist_ok=True)
+        (off_root / 'test' / cname).mkdir(parents=True, exist_ok=True)
+        for k in range(4):
+            arr = rng.integers(0, 256, size=(48, 48), dtype=np.uint8)
+            Image.fromarray(arr, mode='L').save(off_root / 'train' / cname / f'Training_{k:02d}.png')
+        for k in range(2):
+            arr = rng.integers(0, 256, size=(48, 48), dtype=np.uint8)
+            Image.fromarray(arr, mode='L').save(off_root / 'test' / cname / f'PublicTest_{k:02d}.png')
+        for k in range(2):
+            arr = rng.integers(0, 256, size=(48, 48), dtype=np.uint8)
+            Image.fromarray(arr, mode='L').save(off_root / 'test' / cname / f'PrivateTest_{k:02d}.png')
+
+    Image.fromarray(base_img, mode='L').save(off_root / 'train' / 'angry' / 'Training_dup1.png')
+    Image.fromarray(base_img, mode='L').save(off_root / 'train' / 'angry' / 'Training_dup2.png')
+    Image.fromarray(base_img, mode='L').save(off_root / 'test' / 'angry' / 'PrivateTest_leak.png')
+    Image.fromarray(near_img, mode='L').save(off_root / 'test' / 'angry' / 'PrivateTest_near.png')
+
+    off_cfg = copy.deepcopy(cfg_default)
+    off_cfg.update(ns['EXPERIMENT_PRESETS']['effb0_ddamfn_eac'])
+    off_cfg.update(
+        experiment='effb0_ddamfn_eac',
+        run_name='smoke_official_fer2013',
+        data_dir=str(off_root),
+        output_root=str(out_root),
+        cache_dir=str(cache_dir),
+        official_fer2013_split=True,
+        deduplicate_train=False,
+        train_seeds=[42, 43],
+        image_size=112,
+        pretrained=False,
+        device='cpu',
+        use_amp=False,
+        num_workers=0,
+        cache_workers=2,
+        batch_size=8,
+        epochs=2,
+        warmup_epochs=1,
+        eac_warmup_epochs=1,
+        early_stop_patience=5,
+        clean_train_every=1,
+        clean_train_max_samples=14,
+    )
+    ns['validate_config'](off_cfg)
+    _, off_manifest, off_summary, _ = ns['build_data'](off_cfg, off_root, torch.device('cpu'))
+    assert off_summary['train_size'] == 30, off_summary
+    assert off_summary['val_size'] == 14, off_summary
+    assert all('PublicTest_' in p for p in off_manifest.loc[off_manifest['split'] == 'val', 'path'])
+    assert not any('PrivateTest_' in p for p in off_manifest['path'])
+
+    off_run_dir = out_root / 'smoke_official_ens'
+    off_run_dir.mkdir(parents=True, exist_ok=True)
+    off_res = ns['run_multi_seed_training'](off_cfg, off_root, off_run_dir, torch.device('cpu'))
+    off_test = ns['evaluate_final_test'](
+        off_run_dir, off_root, torch.device('cpu'),
+        posthoc_tau=0.0, use_tta=False, use_ten_crop=True, checkpoints=off_res['checkpoints'],
+    )
+    assert 'accuracy' in off_test and 'ten_crop' in off_test
+    assert 'accuracy' in off_test['ten_crop'] and 'macro_f1' in off_test['ten_crop']
+    for csv_name in ('privatetest_ens2_breakdown.csv', 'privatetest_ens2_10crop_breakdown.csv'):
+        bd = ns['pd'].read_csv(off_run_dir / csv_name)
+        assert set(bd['model']) == {'seed_42', 'seed_43', 'ensemble_2'}, bd
+        rows = bd[bd['model'] == 'ensemble_2'].set_index('subset')['n_images'].to_dict()
+        assert rows == {'all': 16, 'no_exact_duplicates': 15, 'no_near_duplicates': 14}, (csv_name, rows)
+    print('[OK] Official FER2013 Split (Train/PublicTest/PrivateTest) + 10-Crop TTA verified.')
 
 # 5. Bảo đảm không notebook gốc nào bị thay đổi
 for p, digest in protected_notebooks.items():
