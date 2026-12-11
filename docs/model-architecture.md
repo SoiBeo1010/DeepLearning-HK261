@@ -1,4 +1,6 @@
-# Kiến trúc model nhận diện cảm xúc khuôn mặt
+# Kiến trúc model nhận diện cảm xúc khuôn mặt (`CCT_ResNet` — Legacy)
+
+> **Lưu ý:** Tài liệu này mô tả mô hình thử nghiệm đầu tiên **`CCT_ResNet`** (hiện giữ lại để tương thích ngược trong `src/fer/model.py` và [notebooks/archive/cct/](../notebooks/archive/cct/)). Kiến trúc nghiên cứu chính hiện tại của dự án là **`SymDDAMFN + EAC v3`** (`src/fer/sym_ddamfn.py`), được mô tả chi tiết trong [notebooks/sym-ddamfn-eac/README.md](../notebooks/sym-ddamfn-eac/README.md) và báo cáo [report/main.tex](../report/main.tex).
 
 Tài liệu mô tả **CCT_ResNet** đang được triển khai trong dự án:
 **ResNet18 → Transformer Encoder → Sequence Pooling → Linear classifier**.
@@ -404,5 +406,5 @@ print("Parameters:", sum(p.numel() for p in model.parameters()))  # 23815240
 | [predictor.py](../src/fer/predictor.py) | Nạp checkpoint, tiền xử lý và dự đoán |
 | [training.py](../src/fer/training.py) | DataLoader, augmentation, loss, train và evaluate |
 | [app.py](../src/fer/app.py) | Phát hiện mặt, webcam, đọc ảnh và hiển thị kết quả |
-| [Notebook CCT local](../notebooks/cct/fer2013-cct-resnet18-local.ipynb) | Gọi pipeline train, biểu đồ và đánh giá cuối trên test |
+| [Notebook CCT local (archived)](../notebooks/archive/cct/fer2013-cct-resnet18-local.ipynb) | Gọi pipeline train, biểu đồ và đánh giá cuối trên test |
 | [Định dạng weights](../models/README.md) | Cách cung cấp checkpoint tương thích |

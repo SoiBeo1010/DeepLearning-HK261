@@ -62,3 +62,15 @@ Full model only, retrained because the original checkpoints are not in the repo.
 - One change from the repo's presets: MixUp probability was 0.30 in all four. The repo uses 0.35 for `base` and `bsd`, which would mix the effect of EAC with a MixUp change.
 - Test was scored only for the full model. The presets were compared on validation only.
 - Raw results: [`notebooks/sym-ddamfn-eac/results/ablation-v3-2026-12-07/`](../notebooks/sym-ddamfn-eac/results/ablation-v3-2026-12-07/), one folder per preset (`base`, `bsd`, `eac`, `full`). The test scores are in `full/test_ens3_breakdown.csv`.
+
+## Subsequent Official FER2013 Split Run (2026-12-08)
+
+To enable apples-to-apples comparison with published FER2013 benchmarks (which train on all 28,709 `Training` images, validate on 3,589 `PublicTest`, and evaluate on 3,589 `PrivateTest` with 10-crop TTA), a 3-seed `effb0_sym_ddamfn_eac` run was executed under `OFFICIAL_FER2013_SPLIT = True` (`split_fingerprint = e6928d99ca...`, 288 / 3,589 exact MD5 train–test duplicates):
+
+| Protocol (`PrivateTest`) | Single-model mean ± std (`3.70M`) | 3-seed ensemble (`11.09M`) | Duplicate-free (`3,301` imgs, single / ens) |
+|---|---:|---:|---:|
+| Single-View (`1×`) | 72.93% ± 0.48% | 73.64% | 71.16% ± 0.56% / 71.86% |
+| **10-Crop TTA (`10×`)** | **73.44% ± 0.11%** | **74.17%** (Macro-F1 73.38%, ECE 0.0352) | **71.65% ± 0.17%** / **72.37%** |
+
+- Raw notebook output: [`notebooks/sym-ddamfn-eac/results/fer2013-sym-ddamfn-eac-effb0-160-v3-official-3seed-privatetest-2026-12-08.ipynb`](../notebooks/sym-ddamfn-eac/results/fer2013-sym-ddamfn-eac-effb0-160-v3-official-3seed-privatetest-2026-12-08.ipynb)
+- Full Springer LNCS report integrating both Protocol A (leakage-controlled ablation) and Protocol B (Official FER2013 PrivateTest): [`report/main.tex`](../report/main.tex)

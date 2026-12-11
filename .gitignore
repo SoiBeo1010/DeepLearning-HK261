@@ -34,6 +34,10 @@ runs/
 *.ckpt
 *.onnx
 *.log
+*.zip
+
+# Local course assignment brief
+HK252_NMLT_BTL*.pdf
 
 # Jupyter runtime files
 .ipynb_checkpoints/

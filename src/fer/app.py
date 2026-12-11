@@ -113,12 +113,21 @@ def run_image(
 
 
 def create_parser(default_checkpoint: Path = DEFAULT_CHECKPOINT) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="FER2013 emotion recognition with CCT + ResNet18.")
-    parser.add_argument("--weights", type=Path, default=default_checkpoint, help="Path to model .pth weights.")
+    parser = argparse.ArgumentParser(
+        description="FER2013 emotion recognition (SymDDAMFN + EAC v3 & legacy CCT + ResNet18)."
+    )
+    parser.add_argument(
+        "--weights",
+        nargs="+",
+        type=Path,
+        default=[default_checkpoint],
+        help="One or more model .pth checkpoint paths (pass multiple for logit ensembling).",
+    )
     parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     parser.add_argument("--camera", type=int, default=0, help="Webcam index (default: 0).")
     parser.add_argument("--no-mirror", action="store_true", help="Disable webcam mirroring.")
     parser.add_argument("--min-face-size", type=int, default=100, help="Minimum detected face size in pixels.")
+    parser.add_argument("--tta-flip", action="store_true", help="Average original and horizontally flipped logits.")
     parser.add_argument("--image", type=Path, help="Process an image instead of opening the webcam.")
     parser.add_argument("--output", type=Path, help="Save the annotated image (requires --image).")
     return parser
@@ -131,14 +140,32 @@ def main(argv: list[str] | None = None, *, default_checkpoint: Path = DEFAULT_CH
         parser.error("--output requires --image")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
+        weights = tuple(args.weights) if isinstance(args.weights, list) else (args.weights,)
         config = InferenceConfig(
-            checkpoint=args.weights, device=args.device, camera=args.camera,
-            mirror=not args.no_mirror, min_face_size=args.min_face_size,
+            checkpoint=weights[0],
+            checkpoints=weights,
+            device=args.device,
+            camera=args.camera,
+            mirror=not args.no_mirror,
+            min_face_size=args.min_face_size,
+            tta_flip=args.tta_flip,
         )
         if args.image is not None and not args.image.is_file():
             raise FileNotFoundError(f"Input image not found: {args.image}")
-        recognizer = EmotionRecognizer(config.checkpoint, config.device)
-        LOGGER.info("Model loaded on %s.", recognizer.device)
+        recognizer = EmotionRecognizer(
+            config.resolved_checkpoints,
+            config.device,
+            tta_flip=config.tta_flip,
+        )
+        LOGGER.info(
+            "Loaded %d %s model(s) (%dx%d, tta_flip=%s) on %s.",
+            len(recognizer.models),
+            recognizer.architecture,
+            recognizer.image_size,
+            recognizer.image_size,
+            recognizer.tta_flip,
+            recognizer.device,
+        )
         if args.image is not None:
             run_image(args.image, args.output, config, recognizer)
         else:
