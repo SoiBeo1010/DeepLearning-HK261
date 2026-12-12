@@ -75,13 +75,25 @@ python -m venv .venv
 
 For lightweight webcam/image inference only, install `requirements.txt` instead of `requirements-notebook.txt`. On Python versions other than 3.13, use `pip install -e ".[train]"`.
 
+## Dataset Access & License
+
+All experiments use the **FER2013** dataset (`35,887` grayscale `48×48` facial images across 7 emotion classes), originally introduced in the [ICML 2013 Challenges in Representation Learning](https://www.kaggle.com/c/challenges-in-representation-learning-facial-expression-recognition-challenge) (Goodfellow et al., 2015) and packaged on Kaggle as [`msambare/fer2013`](https://www.kaggle.com/datasets/msambare/fer2013).
+
+- **License:** Distributed on Kaggle under the **Open Data Commons Open Database License (ODbL v1.0)** and **Database Contents License (DbCL v1.0)** (*Database: Open Database, Contents: Database Contents*). Raw dataset images are **not redistributed** in this repository to respect dataset licensing and repository size limits.
+- **Kaggle (recommended for training):** Attach [`msambare/fer2013`](https://www.kaggle.com/datasets/msambare/fer2013) via *Add Input* in Kaggle; the notebook automatically detects `/kaggle/input/**/train/angry`.
+- **Local download (optional):** Install the Kaggle CLI with your API token and download into `data/`:
+  ```powershell
+  kaggle datasets download -d msambare/fer2013 -p data --unzip
+  ```
+  This extracts `data/train/<emotion>/` and `data/test/<emotion>/`.
+
 ## Local Inference (Webcam / Static Image)
 
 `EmotionRecognizer` and the CLI (`main.py` / `fer`) automatically detect checkpoint formats:
 - **`SymDDAMFN + EAC v3` checkpoints** (saved from Kaggle as `best_checkpoint.pth`, containing `model_config` + `model_state_dict`, `160×160` input for `effb0` or `112×112` for `mfn`) — supports passing **one or multiple checkpoints** via `--weights` for **3-seed logit ensembling** combined with `--tta-flip`.
 - **Legacy `CCT_ResNet` checkpoints** (raw `state_dict`, `224×224` input, fallback default if `models/cct_resnet_fer2013_best.pth` is present).
 
-Model weights are not tracked on GitHub; see [models/README.md](models/README.md) for detailed instructions.
+Binary model weights (`*.pth`, `*.pt`, `*.ckpt`) are excluded from Git via `.gitignore`. Published checkpoints can be downloaded from [GitHub Releases](https://github.com/SoiBeo1010/DeepLearning-HK261/releases) (when attached) or reproduced directly via the Kaggle notebook below; see [models/README.md](models/README.md) for checkpoint formats and file placement.
 
 ```powershell
 # Run with a single SymDDAMFN + EAC v3 checkpoint (auto-uses 160x160)

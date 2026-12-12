@@ -2,7 +2,23 @@
 
 Place trained `.pth` checkpoints in this directory or pass `--weights PATH [PATH ...]`
 when running `main.py` / `fer`. Trained weight files (`*.pth`, `*.pt`, `*.ckpt`) are
-excluded from Git via `.gitignore`.
+excluded from Git via `.gitignore` to keep the repository lightweight, while all training
+configurations (`training.json`), ablation logs, confusion matrices, and test predictions
+are tracked under [`notebooks/sym-ddamfn-eac/results/`](../notebooks/sym-ddamfn-eac/results/).
+
+## Obtaining Checkpoints
+
+1. **Pre-trained Releases (if published):** Download trained `.pth` checkpoints from
+   [GitHub Releases](https://github.com/SoiBeo1010/DeepLearning-HK261/releases) and place
+   them in `models/` (e.g., `models/sym_ddamfn_eac_best.pth` for single-model inference,
+   or `models/seed_42.pth`, `models/seed_43.pth`, and `models/seed_44.pth` for 3-seed
+   ensembling).
+2. **Reproducing from Kaggle:** Run
+   [fer2013-sym-ddamfn-eac-kaggle.ipynb](../notebooks/sym-ddamfn-eac/fer2013-sym-ddamfn-eac-kaggle.ipynb)
+   with the [`msambare/fer2013`](https://www.kaggle.com/datasets/msambare/fer2013) dataset
+   (ODbL v1.0 / DbCL v1.0) on a Kaggle GPU (T4/P100). Each seed saves
+   `seed_<seed>/best_checkpoint.pth` (~15 MB) under
+   `/kaggle/working/fer2013_<preset>_<timestamp>/`.
 
 `EmotionRecognizer` automatically detects both supported checkpoint formats:
 
