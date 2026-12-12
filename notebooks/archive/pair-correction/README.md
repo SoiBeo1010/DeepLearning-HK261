@@ -1,182 +1,109 @@
-# FER2013: nhánh hiệu chỉnh theo cặp biểu cảm
+# FER2013: Expression Pair-Correction Branch
 
-[Notebook để import vào Kaggle](fer2013-pair-correction-kaggle.ipynb) chạy độc lập,
-không cần tải các file Python trong repo lên Kaggle.
+This [standalone Kaggle notebook](fer2013-pair-correction-kaggle.ipynb) runs independently without uploading any repository Python files to Kaggle.
 
-Kiến trúc MobileNetV3-Small pretrained ImageNet → global classifier, kết hợp
-feature map trung gian với attention theo cặp và hiệu chỉnh logits có gate.
-Ba cặp được chọn từ validation của global-only pilot, cố định trước train chính.
-Baseline `global_ce_224` đạt **67,40% accuracy và 63,94% Macro F1** trên
-validation, **67,05% accuracy và 64,36% Macro F1** trên test. Baseline 112×112
-đạt 63,71% validation accuracy và 60,17% Macro F1.
+The architecture pairs an ImageNet-pretrained MobileNetV3-Small backbone and global classifier with intermediate feature maps, pair-specific attention, and gated logit correction. Three confused class pairs are mined from a global-only pilot validation run and frozen before main training. The `global_ce_224` baseline achieved **67.40% accuracy and 63.94% Macro-F1** on validation, and **67.05% accuracy and 64.36% Macro-F1** on test. The 112×112 baseline achieved 63.71% validation accuracy and 60.17% Macro-F1.
 
-## Thí nghiệm ở 224×224
+## Experiments at 224×224
 
-- **`global_ce_224_mixup50` (mặc định)** tăng xác suất MixUp ở main từ 0,30
-  lên 0,50, giữ alpha 0,10 và classifier Linear 576→7.
-- **`global_balanced_224`** bật class-balanced CE, giữ MixUp 0,30. Đọc thêm
-  precision và recall của `fear` và `disgust` trong báo cáo validation.
-- **`pair_ce_224`** bật nhánh cặp, giữ CE chính thường và MixUp 0,30.
-  So với `global_ce_224` trên cùng split, pilot và seed. Báo cáo validation
-  có số dự đoán được sửa đúng và bị sửa sai.
+- **`global_ce_224_mixup50` (default)** increases main-stage MixUp probability from 0.30 to 0.50 while keeping alpha 0.10 and a Linear 576→7 classifier.
+- **`global_balanced_224`** enables class-balanced CE while keeping MixUp at 0.30. Inspect `fear` and `disgust` precision and recall in the validation report.
+- **`pair_ce_224`** enables the pair-correction branch while keeping standard main CE and MixUp 0.30. Compare against `global_ce_224` on the exact same split, pilot, and seed. The validation report logs how many predictions were corrected accurately vs. flipped incorrectly.
 
-Các preset classifier pretrained vẫn có sẵn để thử lớp ẩn Linear 576→1024
-với Hardswish. Lớp ẩn giữ weights/bias từ torchvision classifier gốc.
-Từ pilot sang main copy strict cả features, projection và classifier. Projection
-pretrained dùng LR backbone 1e-4, classifier 7 nhãn và nhánh mới dùng LR 3e-4.
-Nếu `pretrained=False`, cùng cấu trúc `pretrained_mlp` khởi tạo ngẫu nhiên;
-metadata ghi rõ để không báo cáo nhầm là pretrained.
+Pretrained classifier presets remain available to test the hidden Linear 576→1024 layer with Hardswish. The hidden layer retains weights/biases from the original torchvision classifier. Transferring from pilot to main strictly copies features, projection, and classifier weights. The pretrained projection uses backbone LR `1e-4`, while the 7-class classifier and new branches use LR `3e-4`. When `pretrained=False`, the same `pretrained_mlp` structure is randomly initialized; metadata explicitly records this to prevent misreporting it as pretrained.
 
-Ảnh 112 tạo feature sâu 4×4, ảnh 224 tạo 7×7. Resize không sinh chi tiết mới từ
-ảnh gốc 48×48; độ phân giải lớn hơn tăng chi phí và chưa chắc tăng accuracy.
-Classifier lớn hơn có thể overfit. Các preset là thí nghiệm cần đo trên Kaggle,
-chưa có kết quả accuracy mới. Cache giữ ảnh gốc nên vẫn dùng lại khi đổi preset.
+112×112 inputs produce 4×4 deep feature maps, while 224×224 inputs produce 7×7 maps. Resizing does not synthesize new detail from native 48×48 images; higher resolution increases compute and does not guarantee higher accuracy. Larger classifiers may also overfit. These presets are experimental candidates to be measured on Kaggle rather than already-evaluated improvements. The image cache stores original images, so it is reused when switching presets.
 
-## Lịch train và chọn cặp
+## Training Schedule & Pair Mining
 
-- Backbone LR mặc định **1e-4** thay vì 3e-5; có `global_ce_lr3e5` để so riêng LR.
-- Pilot **15 epoch**, main **tối đa 35 epoch**. Mặc định main dừng sau 7 epoch
-  liên tiếp thiếu cải thiện validation accuracy, dùng Macro F1 để phân xử khi
-  accuracy bằng nhau. Lịch cosine vẫn tính trên 35 epoch. Đặt
-  `CFG.update(main_early_stop_patience=0)` để train đủ 35 epoch như baseline đã đo.
-- Xếp cặp theo **trung bình 3 confusion cuối pilot**, thay vì một best pilot yếu
-  sau 5 epoch. Lưu score std/min/max, số lần vào top-k và Jaccard thứ hạng.
-  Notebook in riêng hạng và độ ổn định của `fear ↔ sad` và `neutral ↔ sad`.
-- Báo cảnh báo nếu pilot cuối chưa đạt `pair_mining_min_accuracy=0.60` hoặc cặp
-  thiếu ổn định.
-- Diagnostics gate/delta theo true class, chỉ dùng từng cặp và bỏ từng cặp.
-- Test mặc định **tắt**. Checkpoint lưu độ phân giải thực chạy.
+- Default backbone LR is **`1e-4`** instead of `3e-5`; `global_ce_lr3e5` is included to isolate LR impact.
+- Pilot runs for **15 epochs**, main for **up to 35 epochs**. By default, main stops early after 7 consecutive epochs without validation accuracy improvement, using Macro-F1 as the tie-breaker. The cosine schedule still spans the full 35-epoch budget. Set `CFG.update(main_early_stop_patience=0)` to train all 35 epochs like the measured baseline.
+- Pairs are ranked by the **mean confusion matrix over the final 3 pilot epochs**, rather than a single weak best pilot checkpoint after 5 epochs. Logs score std/min/max, top-k frequency, and rank Jaccard overlap. The notebook specifically prints ranks and stability for `fear ↔ sad` and `neutral ↔ sad`.
+- Emits a warning if the final pilot falls below `pair_mining_min_accuracy=0.60` or if mined pairs are unstable.
+- Outputs per-true-class gate/delta diagnostics, single-pair-only evaluations, and leave-one-pair-out ablations.
+- Final test evaluation is **disabled by default**. Checkpoints store the exact runtime input resolution.
 
-Các preset mới cần được đánh giá trên FER2013 ở Kaggle.
+New presets still need to be evaluated on FER2013 on Kaggle.
 
-## Chạy trên Kaggle
+## Running on Kaggle
 
-1. Import file `.ipynb`, gắn dataset `msambare/fer2013` có `train/` và `test/`.
-2. Bật GPU và Internet để tải ImageNet weights lần đầu. Khi offline, gắn file
-   state dict torchvision MobileNetV3-Small và đặt `backbone_weights_path`.
-3. Giữ **`EXPERIMENT = 'global_ce_224_mixup50'`** để thử MixUp 0,50.
-4. Chạy lần lượt pilot 15 epoch → báo cáo xếp cặp → train chính tối đa 35 epoch.
-   Global-only không tạo nhánh cặp; bảng xếp hạng được lưu để tham khảo.
-5. Dùng validation để chọn cấu hình. `RUN_FINAL_TEST=False` là mặc định;
-   chỉ bật True sau khi chốt để xuất kết quả test.
-6. Tải `pair_correction_best_checkpoint.pth` trong thư mục in ở dòng `Output:`.
+1. Import the `.ipynb` file and attach the `msambare/fer2013` dataset containing `train/` and `test/`.
+2. Enable GPU and Internet to download ImageNet weights on first run. When offline, attach a torchvision MobileNetV3-Small state dict file and set `backbone_weights_path`.
+3. Keep **`EXPERIMENT = 'global_ce_224_mixup50'`** to test MixUp 0.50.
+4. Run sequentially: 15-epoch pilot → pair ranking report → main training up to 35 epochs. Global-only presets do not instantiate pair branches; the ranking table is still saved for reference.
+5. Use validation results for model selection. `RUN_FINAL_TEST=False` is the default; enable it only once after locking the final configuration to generate test results.
+6. Download `pair_correction_best_checkpoint.pth` from the directory printed on the `Output:` line.
 
-Notebook mặc định một GPU cho model nhỏ. Có thể đặt `multi_gpu=True` để dùng
-hai GPU khi khả dụng; batch 64 là tổng. DataParallel có chi phí và BatchNorm
-có thể làm kết quả khác một GPU, nên phải ghi thiết bị/cách chạy khi so sánh.
+The notebook defaults to a single GPU for this small model. Set `multi_gpu=True` to use two GPUs when available; batch size 64 is total across GPUs. Because `DataParallel` adds overhead and BatchNorm statistics can differ from single-GPU runs, always record the hardware setup when comparing runs.
 
-## Cấu hình đối chứng
+## Comparison Presets
 
-| Preset | Ảnh | Head sau pooling | MixUp p | Loss chính |
+| Preset | Image | Post-Pooling Head | MixUp p | Main Loss |
 |---|---:|---|---:|---|
-| `global_ce` | 112 | Linear 576→7 | 0,3 | CE |
-| `global_ce_224` | 224 | Linear 576→7 | 0,3 | CE |
-| **`global_ce_224_mixup50` (mặc định)** | 224 | Linear 576→7 | 0,5 | CE |
-| `global_balanced_224` | 224 | Linear 576→7 | 0,3 | Class-balanced CE |
-| `pair_ce_224` | 224 | Linear + cặp, có gate | 0,3 | CE |
-| `global_ce_pretrained_head` | 112 | Giữ Linear 576→1024 pretrained + 7 nhãn mới | 0,3 | CE |
-| `global_ce_224_pretrained_head` | 224 | Giữ lớp ẩn pretrained | 0,3 | CE |
-| `global_ce_mixup50` | 112 | Linear 576→7 | 0,5 | CE |
-| `global_ce_224_pretrained_head_mixup50` | 224 | Giữ lớp ẩn pretrained | 0,5 | CE |
-| `global_ce_lr3e5` | 112 | Linear, backbone LR 3e-5 | 0,3 | CE |
-| `pair_ce` | 112 | Linear + cặp, có gate | 0,3 | CE |
-| `global_balanced` | 112 | Linear | 0,3 | Class-balanced CE |
-| `pair_balanced` | 112 | Linear + cặp, có gate | 0,3 | Class-balanced CE |
-| `pair_no_gate` | 112 | Linear + cặp, gate=1 | 0,3 | Class-balanced CE |
-| `pair_random` | 112 | Linear + cặp ngẫu nhiên | 0,3 | Class-balanced CE |
+| `global_ce` | 112 | Linear 576→7 | 0.3 | CE |
+| `global_ce_224` | 224 | Linear 576→7 | 0.3 | CE |
+| **`global_ce_224_mixup50` (default)** | 224 | Linear 576→7 | 0.5 | CE |
+| `global_balanced_224` | 224 | Linear 576→7 | 0.3 | Class-balanced CE |
+| `pair_ce_224` | 224 | Linear + pairs, gated | 0.3 | CE |
+| `global_ce_pretrained_head` | 112 | Keep pretrained Linear 576→1024 + new 7-class head | 0.3 | CE |
+| `global_ce_224_pretrained_head` | 224 | Keep pretrained hidden layer | 0.3 | CE |
+| `global_ce_mixup50` | 112 | Linear 576→7 | 0.5 | CE |
+| `global_ce_224_pretrained_head_mixup50` | 224 | Keep pretrained hidden layer | 0.5 | CE |
+| `global_ce_lr3e5` | 112 | Linear, backbone LR `3e-5` | 0.3 | CE |
+| `pair_ce` | 112 | Linear + pairs, gated | 0.3 | CE |
+| `global_balanced` | 112 | Linear | 0.3 | Class-balanced CE |
+| `pair_balanced` | 112 | Linear + pairs, gated | 0.3 | Class-balanced CE |
+| `pair_no_gate` | 112 | Linear + pairs, `gate=1` | 0.3 | Class-balanced CE |
+| `pair_random` | 112 | Linear + random pairs | 0.3 | Class-balanced CE |
 
-Giữ split, pilot seed, train seed, lịch LR và patience khi so preset.
-Đối chứng từng preset 224 mới với `global_ce_224`. Ở 112×112, so
-`pair_ce` với `global_ce`, và `pair_balanced` với `global_balanced`
-để đo tác dụng nhánh. `pair_no_gate` so với `pair_balanced` giúp kiểm tra
-gate. `pair_random` kiểm tra cách chọn cặp.
+Keep split, pilot seed, train seed, LR schedule, and patience fixed when comparing presets. Compare each new 224 preset against `global_ce_224`. At 112×112, compare `pair_ce` vs. `global_ce` and `pair_balanced` vs. `global_balanced` to measure branch impact. Comparing `pair_no_gate` against `pair_balanced` tests the gate, while `pair_random` tests pair selection.
 
-Mỗi run đều train pilot; không bỏ chi phí này khỏi thời gian tổng.
+Every run includes pilot training; do not omit pilot cost from total runtime comparisons.
 
-| Head | Global-only | Có 3 cặp |
+| Head | Global-Only | With 3 Pairs |
 |---|---:|---:|
-| Linear | 931.047 | 933.805 |
-| Giữ lớp ẩn pretrained | 1.525.031 | 1.527.789 |
+| Linear | 931,047 | 933,805 |
+| Pretrained hidden layer | 1,525,031 | 1,527,789 |
 
-Số tham số không thay đổi khi đổi 112→224. Class-balanced loss dùng effective
-number, các đầu nhị phân có loss phụ cân bằng hai phía theo số mẫu train.
+Parameter counts do not change when switching between 112 and 224. Class-balanced loss uses the effective number of samples, and binary pair heads use two-sided auxiliary loss balanced by training class counts.
 
-`pairs_file` có thể trỏ đến `pairs.json` của run trước để giữ cặp qua nhiều seed;
-notebook kiểm tra fingerprint split và thứ tự nhãn. Không resume weights hoặc
-optimizer bằng tùy chọn này. `mining_seed` giữ pilot/cặp ổn định khi đổi `seed`.
+`pairs_file` can point to a previous run's `pairs.json` to keep pairs fixed across seeds; the notebook validates split fingerprint and class ordering. This option does not resume model weights or optimizer state. `mining_seed` keeps pilot training and mined pairs fixed while varying `seed`.
 
-`pair_mining_window=3` lấy ba epoch cuối theo thứ tự, chuẩn hóa confusion theo
-support từng lớp, trung bình score rồi xếp cặp. Best pilot checkpoint dùng để
-khởi tạo main có thể thuộc một epoch khác; hai lựa chọn này được ghi riêng.
-Thứ hạng ổn định không đồng nghĩa đã tìm đúng các cặp khó nhất sau main.
+`pair_mining_window=3` takes the last three epochs in order, normalizes each confusion matrix by per-class support, averages pair scores, and ranks pairs. The best pilot checkpoint used to initialize main training may come from a different epoch; both selections are recorded separately. Stable rankings do not guarantee that the hardest post-main pairs were identified.
 
-Preset ghi tường minh resolution/head/MixUp. Nếu muốn tự chỉnh, đặt
-`CFG.update(...)` sau `CFG.update(EXPERIMENT_PRESETS[EXPERIMENT])`, ví dụ
-`CFG.update(mixup_probability=0.5)` sau khi đã chọn head/resolution bằng validation.
-Giữ cùng split, seed, lịch train và chế độ GPU khi so; nếu giảm batch vì hết VRAM
-ở 224, phải ghi rõ điều kiện đó khi báo cáo.
+Presets explicitly set resolution, head type, and MixUp. For custom overrides, place `CFG.update(...)` after `CFG.update(EXPERIMENT_PRESETS[EXPERIMENT])` — for example, `CFG.update(mixup_probability=0.5)` after choosing head/resolution via validation. Keep split, seed, schedule, and GPU mode identical across comparisons; if batch size is reduced due to VRAM limits at 224, document that change explicitly when reporting results.
 
-## Tốc độ đọc/decode ảnh và tái dùng cache
+## Image I/O, Decoding & Cache Reuse
 
-Lần đầu vẫn phải mở/decode ảnh nguồn. Mặc định `cache_workers=8` dùng hàng đợi
-liên tục, tối đa 16 công việc pending, thay vì chờ hết từng nhóm file. Các luồng
-này chỉ đọc ảnh RGB gốc, không thực hiện augmentation hoặc tạo tiến trình con.
-Có thể thử 4/8/16 luồng theo tốc độ thực tế của mount; nhiều luồng hơn không
-đảm bảo tăng tốc tương ứng. Thanh tiến độ là thời gian cả đọc file và decode,
-không chỉ CPU decode. GPU không thực hiện bước này.
+First-time runs still must open and decode source images. By default, `cache_workers=8` uses a streaming queue with up to 16 pending jobs rather than waiting for fixed batches. Worker threads only read raw RGB images without running augmentations or spawning subprocesses. You can try 4/8/16 threads depending on mount I/O throughput; more threads do not guarantee proportional speedup. The progress bar measures combined file I/O and decoding time on CPU, not GPU compute.
 
-- **Chạy lại cell trong cùng kernel:** `cache_reuse=True` giữ cache trong RAM;
-  log in `Reusing RAM cache`, không decode ảnh nguồn lại.
-- **RAM đã mất nhưng file còn:** `cache_disk=True` lưu pack `.npz` không nén
-  dưới `/kaggle/working/.fer_image_cache`, log in `Cache loaded from disk` khi
-  có thể dùng lại. Một file pack giúp tránh mở lại hàng chục nghìn file nhỏ.
-- **Kaggle xóa session/working storage:** cả RAM và file cache có thể mất, lúc
-  đó vẫn phải tạo lại. Cache pack không phải weights hay checkpoint.
+- **Rerunning cells in the same kernel:** `cache_reuse=True` keeps the cache in RAM; logs print `Reusing RAM cache` without re-decoding source files.
+- **RAM cleared but disk intact:** `cache_disk=True` stores an uncompressed `.npz` pack under `/kaggle/working/.fer_image_cache`, printing `Cache loaded from disk` when reusable. A single pack avoids reopening tens of thousands of tiny files.
+- **Kaggle resets session/working storage:** Both RAM and disk caches may be lost and must be rebuilt. The cache pack is not a weight or checkpoint file.
 
-Cache lưu RGB uint8 nguyên kích thước, giữ nguyên pixel. Loader trả PIL mới cho
-transform mỗi lần, nên augmentation không bị đóng băng và không làm hỏng cache.
-`cache_max_mib=256` giới hạn pixel đã lưu; ảnh còn lại đọc từ nguồn. Bộ nhớ tạm
-khi pack/nạp và overhead object không nằm trong giới hạn pixel này.
+The cache stores original-size RGB `uint8` pixels untouched. The loader returns a fresh PIL image per transform call, so augmentations are never frozen and cannot mutate the cache. `cache_max_mib=256` caps stored pixel bytes; remaining images fall back to source reads. Temporary packing/loading buffers and Python object overhead are outside this pixel budget.
 
-Khóa cache gồm toàn bộ danh sách đường dẫn, budget, format và `cache_revision`.
-Không stat/hash nội dung từng ảnh khi reuse để tránh lại bị chậm trên mount.
-Nếu chỉnh nội dung ảnh nhưng giữ tên, tăng `cache_revision` hoặc đặt
-`cache_reuse=False` để buộc tạo mới. Đặt `cache_disk=False` nếu chỉ muốn cache
-RAM; đặt `cache_images=False` để tắt cache hoàn toàn (train lại phải đọc nguồn).
+The cache key includes the full path list, budget, format, and `cache_revision`. Individual image contents are not stat'd or hashed on reuse to avoid mount latency. If you modify image contents in place without renaming files, bump `cache_revision` or set `cache_reuse=False` to force a rebuild. Set `cache_disk=False` for RAM-only caching, or `cache_images=False` to disable caching completely.
 
-NPZ được nạp với `allow_pickle=False`, kiểm tra index/shape/pixel budget và ghi
-atomic qua file tạm. Pack lỗi được dựng lại từ ảnh nguồn. Các cải tiến không đổi
-split, model hoặc input sau transform; chưa đo mức tăng tốc trên Kaggle.
+NPZ packs are loaded with `allow_pickle=False`, validated for index/shape/pixel budget, and written atomically via temporary files. Corrupted packs are automatically rebuilt from source images. These optimizations do not change splits, models, or post-transform inputs; actual Kaggle speedup has not yet been benchmarked.
 
-## File kết quả
+## Output Artifacts
 
-- `run_config.json`, `training.json`, `model_config.json`: cấu hình thực chạy.
-  `training.json` ghi số epoch main đã chạy, ngân sách và trạng thái dừng sớm.
-- `split_manifest.csv`: ảnh train/validation; `class_weights.csv`: trọng số lớp.
-- `pairs.json`, `pilot_pair_ranking.csv`: cặp và nguồn chọn cặp.
-- `pilot_validation_snapshots.json`: confusion/metric của từng pilot epoch.
-- `pilot_mining_confusion_mean.csv`: confusion trung bình cửa sổ, có thể là số lẻ.
-- `pilot_pair_stability.csv`: overlap/Jaccard của từng epoch với top-k tổng hợp.
-- `pilot_history.csv`, `main_history.csv`: tách chi phí hai giai đoạn.
-- `pilot_global_best_checkpoint.pth`: best model giai đoạn pilot.
-- **`pair_correction_best_checkpoint.pth`**: weights kèm kiến trúc/cặp/tiền xử lý.
-- `pair_correction_best.pth`: chỉ raw state dict.
-- Báo cáo validation/test, predictions có gate/delta từng ảnh, confusion matrix,
-  `*_pair_diagnostics.csv`, `*_pair_by_class.csv`.
+- `run_config.json`, `training.json`, `model_config.json`: exact runtime configuration. `training.json` records executed main epochs, epoch budget, and early-stopping status.
+- `split_manifest.csv`: train/validation image manifest; `class_weights.csv`: per-class weights.
+- `pairs.json`, `pilot_pair_ranking.csv`: selected pairs and mining provenance.
+- `pilot_validation_snapshots.json`: per-epoch pilot confusion matrices and metrics.
+- `pilot_mining_confusion_mean.csv`: window-averaged confusion matrix (may contain fractional values).
+- `pilot_pair_stability.csv`: per-epoch overlap/Jaccard against the aggregated top-k pairs.
+- `pilot_history.csv`, `main_history.csv`: separate training histories for both stages.
+- `pilot_global_best_checkpoint.pth`: best checkpoint from the pilot stage.
+- **`pair_correction_best_checkpoint.pth`**: weights bundled with architecture, pairs, and preprocessing metadata.
+- `pair_correction_best.pth`: raw `state_dict` only.
+- Validation/test reports, per-image predictions with gate/delta values, confusion matrices, `*_pair_diagnostics.csv`, and `*_pair_by_class.csv`.
 
-Diagnostics cho biết bao nhiêu dự đoán được hiệu chỉnh thành đúng hoặc thành sai.
-Có mean gate/delta trên toàn tập, chỉ các ảnh thuộc cặp, và theo từng nhãn thật.
-`only_pair_*` chỉ thêm cặp đó vào global logits. `marginal_*` so model cuối với
-model bỏ riêng cặp đó. Hai phép kiểm tra giữ feature/model weights cố định,
-không train lại; số đóng góp các cặp không cộng được như các phần độc lập.
-So global và final logits của cùng model chỉ là kiểm tra nội bộ, chưa thay thế
-run đối chứng global-only có cùng ngân sách. Nhánh vẫn được tính cho mọi ảnh;
-gate điều chỉnh ảnh hưởng chứ không bỏ qua tính toán.
-Global-only có final=global và các bảng pair diagnostics trống có header.
+Diagnostics report how many predictions were corrected from wrong to right vs. flipped from right to wrong. They include mean gate/delta across the full split, across pair-member samples only, and broken down by true class. `only_pair_*` adds only that single pair to global logits; `marginal_*` compares the final model against dropping that single pair. Both checks hold feature/model weights fixed without retraining, so individual pair contributions are not strictly additive. Comparing global vs. final logits within the same model is an internal diagnostic and does not replace a matched-budget global-only control run. Pair branches still execute for every image; gates scale their contribution rather than skipping computation. Global-only runs set `final = global` and emit empty pair diagnostic tables with headers.
 
-Chạy lại cell tạo dữ liệu tạo thư mục run mới. Các phase đã có output không bị
-ghi đè khi chạy lại; tạo run mới để train lại. Checkpoint lưu best weights, không
-lưu optimizer/scheduler để resume. Nạp model trong cell định nghĩa model:
+Rerunning the data setup cell creates a new run directory. Completed phases are not overwritten on rerun; start a new run to retrain. Checkpoints save best weights only, not optimizer/scheduler states for resuming. Load a saved model in the model definition cell via:
 
 ```python
 restored = load_trained_model(RUN_DIR / 'pair_correction_best_checkpoint.pth', DEVICE)
@@ -184,47 +111,22 @@ with torch.inference_mode():
     logits = restored(tensor)['logits']
 ```
 
-Đầu vào phải là ảnh grayscale lặp 3 kênh, kích thước khớp checkpoint (mặc định
-mới 224×224), chuẩn hóa ImageNet. Checkpoint lưu `head_type` và `image_size` để
-nạp đúng classifier và resolution, không tải ImageNet khi inference. Loader vẫn
-đọc checkpoint cũ thiếu `image_size`/`head_type`, mặc định chúng là 112/linear.
-Các weights này chưa dùng trực tiếp với ứng dụng CCT cũ trong `src/fer`.
+Inputs must be 3-channel repeated grayscale images resized to match the checkpoint resolution (new default 224×224) with ImageNet normalization. Checkpoints store `head_type` and `image_size` to restore the exact classifier and resolution without downloading ImageNet weights at inference time. The loader remains compatible with older checkpoints missing `image_size`/`head_type` (defaulting to 112/linear). These weights are not directly wired into the legacy CCT app in `src/fer`.
 
-## Kiểm tra local
+## Local Verification
 
-Đã kiểm tra các công thức gate/hiệu chỉnh, gradient, loss nhị phân có MixUp,
-class weights, chọn cặp/fingerprint, checkpoint và cả hai độ phân giải 112/224.
-Kiểm tra ranking theo cửa sổ qua nhiều epoch, hỗ trợ snapshot cùng validation,
-gate/delta trên fixture có helpful/harmful biết trước, và toàn bộ notebook
-`pair_ce_224` với dữ liệu giả trên CPU. Preset MixUp mặc định đã chạy đủ các
-cell khi thư mục test vắng mặt. Kiểm tra riêng early stopping của
-`global_balanced_224`, gồm Macro F1 khi accuracy bằng nhau, bộ đếm patience
-và lịch cosine theo ngân sách ban đầu.
-Kiểm tra cache gồm hàng đợi không bị chặn bởi file chậm, pixel/augmentation
-giống nguồn, bản PIL độc lập, pack disk/RAM reuse không decode lại nguồn,
-cache hỏng được dựng lại, budget/fallback và đóng thread khi lỗi/dừng sớm.
-Không phải kết quả accuracy FER2013; CUDA/AMP thực tế cần chạy trên Kaggle.
-Kiểm tra bổ sung: weights lớp ẩn pretrained không bị reset, pilot/main giữ
-projection, optimizer cho projection vào nhóm LR thấp; metadata round-trip và
-backward ở cả 112/224. Chạy trọn notebook cho mặc định 224/linear và cấu hình
-224/head có lớp ẩn/MixUp 0,5, kiểm tra riêng threshold MixUp 0,5 và accuracy
-hai nhãn. Local dùng weights fixture ngẫu nhiên, không tải ImageNet hay tuyên
-bố đo accuracy thực tế.
+Local checks verify gate/correction formulas, gradients, MixUp-compatible binary losses, class weights, pair mining/fingerprints, checkpoints, and both 112/224 resolutions. They also cover multi-epoch windowed ranking, validation snapshot consistency, gate/delta fixtures with known helpful/harmful cases, and end-to-end CPU execution of `pair_ce_224` on synthetic data. The default MixUp preset passes all cells even when the test directory is absent. Early stopping is explicitly verified on `global_balanced_224`, including Macro-F1 tie-breaking, patience counters, and full-budget cosine decay. Cache tests cover non-blocking queues with slow files, pixel/augmentation parity with source reads, independent PIL copies, disk/RAM reuse without re-decoding, corrupted pack recovery, memory budgets/fallbacks, and thread cleanup on errors or early exit. These are engineering sanity checks rather than FER2013 accuracy measurements; real CUDA/AMP runs require Kaggle. Additional checks verify pretrained hidden weights are preserved, pilot→main projection copying, low-LR optimizer grouping for projections, metadata round-trips, and backward passes at both 112 and 224. Full notebook runs were executed for the default 224/linear preset and the 224/pretrained-head/MixUp 0.5 configuration, including MixUp 0.5 thresholds and dual-label accuracy. Local runs use random fixture weights without downloading ImageNet weights or claiming empirical accuracy.
 
-Để chạy lại kiểm tra từ môi trường có thư viện của dự án:
+To rerun local verification from the project environment:
 
 ```powershell
-.\.venv\Scripts\python.exe notebooks/pair-correction/verify_notebook.py
+.\.venv\Scripts\python.exe notebooks/archive/pair-correction/verify_notebook.py
 ```
 
-Script kiểm tra dùng dữ liệu tạm, không tải weights, không sửa các notebook khác.
+The script uses temporary synthetic data, downloads no weights, and does not touch any other notebooks.
 
-## Giới hạn nghiên cứu
+## Research Limitations
 
-Validation tham gia chọn cặp và checkpoint. Dataset test hiện có 7.178 ảnh,
-không đồng nhất với PrivateTest 3.589 ảnh trong một số công trình. Các ý tưởng
-backbone nhẹ, attention, specialists và class-balanced loss đã có tiền lệ;
-notebook chưa xác nhận tính mới học thuật hoặc bảo đảm accuracy.
+Validation data participates in both pair selection and checkpoint selection. The Kaggle `test/` folder contains 7,178 images, which differs from the 3,589-image PrivateTest split reported in some papers. Lightweight backbones, attention modules, class specialists, and class-balanced losses all have established literature precedent; this notebook neither claims academic novelty nor guarantees accuracy gains.
 
-Nguồn thành phần: [MobileNetV3](https://arxiv.org/abs/1905.02244),
-[Class-Balanced Loss](https://arxiv.org/abs/1901.05555).
+Component references: [MobileNetV3](https://arxiv.org/abs/1905.02244), [Class-Balanced Loss](https://arxiv.org/abs/1901.05555).

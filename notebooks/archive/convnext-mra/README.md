@@ -1,64 +1,50 @@
 # FER2013 — ConvNeXt-Tiny Multi-Region Attention (MRA) & Logit Adjustment
 
-[Notebook chạy độc lập trên Kaggle](fer2013-convnext-mra-kaggle.ipynb) được thiết kế để thay thế
-kiến trúc MobileNetV3-Small + PairCorrection cũ và giải quyết trực tiếp các nút thắt về
-overfitting, data leakage, mất cân bằng lớp và tốc độ pipeline dữ liệu.
+This [standalone Kaggle notebook](fer2013-convnext-mra-kaggle.ipynb) was designed to replace the earlier MobileNetV3-Small + PairCorrection architecture and directly address bottlenecks in overfitting, data leakage, class imbalance, and data pipeline throughput.
 
-## Điểm mới so với nhánh PairCorrection
+## Key Improvements over PairCorrection
 
-1. **Kiến trúc `FERMultiRegionNet`:**
-   - Backbone mặc định **ConvNeXt-Tiny** pretrained ImageNet (LayerNorm, kernel depthwise 7×7,
-     Stochastic Depth `0.20`), không cần `timm` hay thư viện ngoài.
-   - **Multi-Region Spatial Attention (MRA)** trích đặc trưng ở **Stage 3** (384 kênh, 1/16 độ phân giải —
-     14×14 ở ảnh 224 hoặc 8×8 ở ảnh 128) với 4 đầu attention có **Diversity Loss** giảm trùng vùng,
-     kết hợp với vector toàn cục từ **Stage 4** (768 kênh).
-   - Loại bỏ pha pilot chọn cặp trên validation và loại bỏ xung đột giữa residual logit vs BCE độc lập.
-2. **Chống overfitting & ổn định hóa:**
-   - Augmentation chuyên cho ảnh khuôn mặt (`RandomHorizontalFlip`, `RandomAffine`, `ColorJitter`,
-     `RandomErasing 0.25`).
-   - **MixUp (`alpha=0.4`) + CutMix (`alpha=1.0`)** ở xác suất `0.50` (thay cho `Beta(0.1, 0.1)`).
-   - **Layer-wise LR Decay (LLRD `0.80`)**, **Model EMA (`0.998`)**, 1 pha Cosine liên tục (35 epoch).
-3. **Chống leakage & chuẩn hóa đánh giá:**
-   - Lọc trùng tuyệt đối theo pixel MD5 (loại bỏ cặp trùng nhãn và nhóm trùng khác nhãn trong `train/`)
-     và chia tập bằng **StratifiedGroupKFold theo perceptual dHash 64-bit**.
-   - Đo song song **Accuracy, Macro F1, Balanced Accuracy, unsmoothed Val NLL và ECE (15 bins)**;
-     chọn checkpoint theo `composite = 0.5 * Acc + 0.5 * Macro F1` (có thể đổi sang `macro_f1` hoặc `accuracy`).
-   - Hỗ trợ **Train-time Logit Adjustment**, **Post-hoc Logit Adjustment Pareto sweep**, **Temperature Scaling**
-     và **Horizontal-Flip TTA** hoàn toàn trên validation; **`RUN_FINAL_TEST = False` mặc định**.
-4. **Tối ưu tốc độ dữ liệu:**
-   - Cache ảnh **1 kênh grayscale `uint8`** (~63 MiB cho 28.709 ảnh thay vì 189 MiB RGB).
-   - Chạy `RandomAffine` và `ColorJitter` trên ảnh gốc 48×48 **trước khi `Resize`**.
-   - `num_workers='auto'` tự dùng 2 worker trên Linux/Kaggle và 0 trên Windows.
+1. **`FERMultiRegionNet` Architecture:**
+   - Default ImageNet-pretrained **ConvNeXt-Tiny** backbone (LayerNorm, 7×7 depthwise kernels, Stochastic Depth `0.20`), requiring no `timm` or external libraries.
+   - **Multi-Region Spatial Attention (MRA)** extracts features at **Stage 3** (384 channels, 1/16 resolution — 14×14 at 224 input or 8×8 at 128 input) using 4 attention heads with a **Diversity Loss** to reduce spatial overlap, fused with the global representation from **Stage 4** (768 channels).
+   - Removes the validation-based pair-selection pilot phase and eliminates the conflict between residual logits and independent BCE losses.
+2. **Regularization & Training Stability:**
+   - Face-oriented augmentations (`RandomHorizontalFlip`, `RandomAffine`, `ColorJitter`, `RandomErasing 0.25`).
+   - **MixUp (`alpha=0.4`) + CutMix (`alpha=1.0`)** at probability `0.50` (replacing `Beta(0.1, 0.1)`).
+   - **Layer-wise LR Decay (LLRD `0.80`)**, **Model EMA (`0.998`)**, and a single continuous Cosine schedule (35 epochs).
+3. **Leakage Prevention & Standardized Evaluation:**
+   - Exact pixel `MD5` deduplication (removing same-label duplicates and label-conflicting duplicate groups in `train/`) paired with **64-bit perceptual dHash `StratifiedGroupKFold`** splitting.
+   - Jointly tracks **Accuracy, Macro-F1, Balanced Accuracy, unsmoothed Val NLL, and ECE (15 bins)**; selects checkpoints by `composite = 0.5 * Acc + 0.5 * Macro F1` (configurable to `macro_f1` or `accuracy`).
+   - Supports **Train-time Logit Adjustment**, **Post-hoc Logit Adjustment Pareto sweep**, **Temperature Scaling**, and **Horizontal-Flip TTA** strictly on validation; **`RUN_FINAL_TEST = False` by default**.
+4. **Data Pipeline Optimization:**
+   - Caches **single-channel `uint8` grayscale images** (~63 MiB for 28,709 images instead of 189 MiB for RGB).
+   - Applies `RandomAffine` and `ColorJitter` directly on native 48×48 images **before `Resize`**.
+   - `num_workers='auto'` automatically selects 2 workers on Linux/Kaggle and 0 on Windows.
 
-## Các preset đối chứng
+## Controlled Presets
 
-| Preset | Backbone | Ảnh | MRA | Train Logit Adj ($\tau$) | Mục đích |
+| Preset | Backbone | Image | MRA | Train Logit Adj ($\tau$) | Purpose |
 |---|---|---:|---|---:|---|
-| **`convnext_tiny_224_mra` (mặc định)** | ConvNeXt-Tiny | 224 | Bật | 0.0 | Cấu hình đề xuất chính |
-| `convnext_tiny_224_global` | ConvNeXt-Tiny | 224 | Tắt | 0.0 | Ablation đo tác dụng thực của MRA |
-| `convnext_tiny_224_mra_la` | ConvNeXt-Tiny | 224 | Bật | 0.4 | Tái cân bằng lớp yếu lúc train |
-| `convnext_tiny_128_mra` | ConvNeXt-Tiny | 128 | Bật | 0.0 | Đối chứng tốc độ vs độ phân giải |
-| `resnet34_128_mra` | ResNet-34 | 128 | Bật | 0.0 | Đối chứng backbone CNN chuẩn |
-| `resnet18_112_mra` | ResNet-18 | 112 | Bật | 0.0 | Đối chứng nhẹ/nhanh |
+| **`convnext_tiny_224_mra` (default)** | ConvNeXt-Tiny | 224 | On | 0.0 | Primary proposed configuration |
+| `convnext_tiny_224_global` | ConvNeXt-Tiny | 224 | Off | 0.0 | Ablation measuring actual MRA gain |
+| `convnext_tiny_224_mra_la` | ConvNeXt-Tiny | 224 | On | 0.4 | Train-time rebalancing for minority classes |
+| `convnext_tiny_128_mra` | ConvNeXt-Tiny | 128 | On | 0.0 | Speed vs. resolution comparison |
+| `resnet34_128_mra` | ResNet-34 | 128 | On | 0.0 | Standard CNN backbone comparison |
+| `resnet18_112_mra` | ResNet-18 | 112 | On | 0.0 | Lightweight/fast comparison |
 
-## Cách chạy trên Kaggle
+## Running on Kaggle
 
-1. Import `fer2013-convnext-mra-kaggle.ipynb`, gắn dataset `msambare/fer2013`.
-2. Bật **GPU T4** và **Internet** (để `torchvision` tải ImageNet weights lần đầu).
-3. Chạy đối chứng `convnext_tiny_224_global` và `convnext_tiny_224_mra` với `RUN_FINAL_TEST = False`.
-4. Kiểm tra bảng Validation (`Val Acc`, `Val Macro F1`, `Val NLL/ECE`, `val_posthoc_logit_adj.csv`) trên 3 seed
-   trước khi bật `RUN_FINAL_TEST = True` đúng 1 lần cho cấu hình thắng cuối cùng.
+1. Import `fer2013-convnext-mra-kaggle.ipynb` and attach the `msambare/fer2013` dataset.
+2. Enable **GPU T4** and **Internet** (so `torchvision` can download ImageNet weights on first run).
+3. Compare `convnext_tiny_224_global` and `convnext_tiny_224_mra` with `RUN_FINAL_TEST = False`.
+4. Inspect validation metrics (`Val Acc`, `Val Macro F1`, `Val NLL/ECE`, `val_posthoc_logit_adj.csv`) across 3 seeds before enabling `RUN_FINAL_TEST = True` once for the final winning configuration.
 
-## Kiểm tra cục bộ (không cần dataset thật / không tải weights)
+## Local Verification (No Real Dataset / No Weight Downloads)
 
 ```powershell
-.\.venv\Scripts\python.exe notebooks/convnext-mra/verify_notebook.py
+.\.venv\Scripts\python.exe notebooks/archive/convnext-mra/verify_notebook.py
 ```
 
-Script kiểm thử xác minh cấu trúc notebook, bộ lọc trùng MD5/dHash, cache 1 kênh, kiến trúc ConvNeXt-Tiny /
-ResNet-34 / ResNet-18, Diversity Loss, LLRD, EMA, Logit Adjustment, Temperature Scaling, checkpoint round-trip
-và chạy trọn vẹn toàn bộ notebook trên dữ liệu tổng hợp bằng CPU, đồng thời xác nhận không chỉnh sửa các
-notebook khác trong dự án.
+The verification script checks notebook structure, `MD5`/`dHash` deduplication, 1-channel caching, ConvNeXt-Tiny / ResNet-34 / ResNet-18 architectures, Diversity Loss, LLRD, EMA, Logit Adjustment, Temperature Scaling, checkpoint round-trip loading, and executes the entire notebook end-to-end on synthetic CPU data while confirming that no other notebooks in the project are modified.
 
-> **Lưu ý:** Chưa có kết quả thực nghiệm FER2013 cho các preset trong notebook này; cần chạy trên Kaggle GPU
-> và đối chứng trên cùng split với các baseline trước khi kết luận mức cải thiện thực tế.
+> **Note:** No empirical FER2013 results have been recorded for the presets in this notebook; they must be run on Kaggle GPU and compared on the same split against baselines before drawing conclusions about real-world gains.
